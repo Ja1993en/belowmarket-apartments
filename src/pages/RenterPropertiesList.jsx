@@ -1067,14 +1067,16 @@ function RecommendedPropertyCard({
           : "border-[#d7e6df]"
       }`}
     >
-      <div className="grid min-h-[300px] md:grid-cols-[minmax(240px,40%)_minmax(0,1fr)]">
-        <div className="relative h-52 overflow-hidden sm:h-64 md:h-auto md:min-h-full">
-          <img
-            src={primaryImage}
-            alt={property.name}
-            loading="eager"
-            decoding="async"
-            className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-[1.025]"
+      <div className="grid min-h-[300px] md:grid-cols-[minmax(240px,40%)_minmax(0,1fr)] md:items-stretch">
+        <div
+          className="relative h-52 overflow-hidden sm:h-64 md:h-full md:min-h-[340px]"
+          role="img"
+          aria-label={property.name}
+        >
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-cover bg-center transition duration-500 group-hover:scale-[1.025]"
+            style={{ backgroundImage: `url(${primaryImage})` }}
           />
 
           <div className="absolute inset-0 bg-gradient-to-t from-[#102426]/80 via-transparent to-[#102426]/10" />
