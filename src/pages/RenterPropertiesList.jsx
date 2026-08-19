@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
+  ArrowUpRight,
   BadgeCheck,
   BedDouble,
   Building2,
   CalendarDays,
+  CalendarCheck,
   MapPin,
   PiggyBank,
+  Sparkles,
 } from "lucide-react";
 import { getSupabaseLeadByToken } from "../data/supabaseLeadStorage";
 import {
@@ -1046,9 +1049,9 @@ function RecommendedPropertyCard({
   const pricing = getRecommendationPricing(property, recommendedFloorPlans);
   const fit = buildRecommendationFit(property, recommendedFloorPlans, lead);
   const fitStyles = {
-    strong: "bg-[#e7f3ee] text-[#173f3f] ring-[#a9cfc2]",
-    alternative: "bg-[#fff8e6] text-[#8a5b0a] ring-[#f2d08a]",
-    confirm: "bg-[#f5f8f1] text-[#526260] ring-[#d7e6df]",
+    strong: "border-[#1f6f63] bg-[#edf7f2] text-[#173f3f]",
+    alternative: "border-[#d49a24] bg-[#fff9ea] text-[#8a5b0a]",
+    confirm: "border-[#78908a] bg-[#f7faf7] text-[#526260]",
   };
 
   return (
@@ -1058,75 +1061,82 @@ function RecommendedPropertyCard({
       onMouseLeave={() => onHover?.("")}
       onFocus={() => onHover?.(property.id)}
       onBlur={() => onHover?.("")}
-      className={`overflow-hidden rounded-2xl border bg-white shadow-sm transition sm:rounded-3xl ${
+      className={`group overflow-hidden rounded-2xl border bg-white shadow-[0_14px_35px_rgba(16,36,38,0.08)] transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_20px_45px_rgba(16,36,38,0.13)] sm:rounded-3xl ${
         isHighlighted
           ? "border-[#f2b84b] ring-2 ring-[#f2b84b]"
           : "border-[#d7e6df]"
       }`}
     >
-      <div className="grid min-h-[260px] md:grid-cols-[minmax(220px,34%)_minmax(0,1fr)]">
-        <div className="relative h-44 overflow-hidden sm:h-56 md:h-auto md:min-h-full">
+      <div className="grid min-h-[300px] md:grid-cols-[minmax(240px,40%)_minmax(0,1fr)]">
+        <div className="relative h-52 overflow-hidden sm:h-64 md:h-auto md:min-h-full">
           <img
             src={primaryImage}
             alt={property.name}
             loading="eager"
             decoding="async"
-            className="absolute inset-0 h-full w-full object-cover"
+            className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-[1.025]"
           />
 
+          <div className="absolute inset-0 bg-gradient-to-t from-[#102426]/80 via-transparent to-[#102426]/10" />
+
+          <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5">
+            <p className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.14em] text-[#f2b84b]">
+              <Sparkles className="h-3.5 w-3.5" />
+              Locator recommendation
+            </p>
+            <p className="mt-1.5 line-clamp-2 text-sm font-bold leading-5 text-white/90">
+              Selected for a closer look before you schedule a tour.
+            </p>
+          </div>
+
           {property.belowMarketPercent && (
-            <span className="absolute left-3 top-3 rounded-full bg-white/95 px-3 py-1.5 text-xs font-black text-[#1f6f63] shadow-sm ring-1 ring-[#d7e6df]">
+            <span className="absolute left-3 top-3 rounded-lg bg-white/95 px-3 py-1.5 text-xs font-black text-[#1f6f63] shadow-sm ring-1 ring-white/70">
               {property.belowMarketPercent} value
             </span>
           )}
         </div>
 
-        <div className="flex min-w-0 flex-col p-4 sm:p-5">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-            <div className="min-w-0">
-              <h3 className="text-xl font-black leading-tight text-[#102426] sm:text-2xl md:truncate">
-                {property.name}
-              </h3>
+        <div className="flex min-w-0 flex-col p-4 sm:p-5 md:p-6">
+          <div className="min-w-0">
+            <h3 className="truncate text-xl font-black leading-tight text-[#102426] sm:text-2xl">
+              {property.name}
+            </h3>
+            <p className="mt-1.5 flex items-start gap-1.5 text-xs font-semibold leading-5 text-[#526260] sm:text-sm">
+              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#1f6f63]" />
+              <span className="line-clamp-2 md:truncate">
+                {addressLabel || property.area || "Dallas area"}
+              </span>
+            </p>
 
-              <p className="mt-1.5 flex items-start gap-2 text-xs font-semibold leading-5 text-[#526260] sm:mt-2 sm:text-sm">
-                <MapPin className="h-4 w-4 shrink-0 text-[#2d7dd2]" />
-                <span className="line-clamp-2 md:truncate">
-                  {addressLabel || property.area || "Dallas area"}
-                </span>
-              </p>
-
-              <div className={`mt-2.5 flex items-start gap-2 rounded-xl px-3 py-2 ring-1 ${fitStyles[fit.tone]}`}>
-                <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-[10px] font-black uppercase tracking-wide">
-                    {fit.label}
-                  </p>
-                  <p className="mt-0.5 text-[11px] font-bold leading-4 sm:text-xs">
-                    {fit.detail}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="shrink-0 rounded-lg bg-[#fff8e6] px-3 py-2 text-left ring-1 ring-[#f2d08a] sm:rounded-xl lg:max-w-[220px]">
-              <p className="text-[10px] font-black uppercase text-[#8a5b0a]">
-                Current special
-              </p>
-              <p className="mt-1 line-clamp-2 text-xs font-black leading-4 text-[#102426]">
+            <div className="mt-3 flex items-center gap-2 border-y border-[#f2d08a] bg-[#fffaf0] px-3 py-2.5 text-[#8a5b0a]">
+              <Sparkles className="h-4 w-4 shrink-0" />
+              <p className="min-w-0 truncate text-xs font-black sm:text-sm">
                 {property.special || "Ask about current specials"}
               </p>
+            </div>
+
+            <div className={`mt-3 flex items-start gap-2.5 border-l-4 px-3 py-2.5 ${fitStyles[fit.tone]}`}>
+              <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-[10px] font-black uppercase tracking-[0.12em]">
+                  Locator insight · {fit.label}
+                </p>
+                <p className="mt-1 text-xs font-bold leading-4 text-[#334b49]">
+                  {fit.detail}
+                </p>
+              </div>
             </div>
           </div>
 
           {pricing.hasRentDiscount ? (
-            <div className="mt-3 grid grid-cols-3 gap-1.5 sm:mt-4 sm:gap-2">
-              <DealStat label="After special" value={pricing.effective} />
-              <DealStat label="Listed rent" value={pricing.listed} />
-              <DealStat label="Savings" value={pricing.savings} />
+            <div className="mt-4 grid grid-cols-[minmax(0,1.25fr)_minmax(0,.9fr)_minmax(0,.9fr)] overflow-hidden rounded-xl bg-[#173f3f] shadow-sm ring-1 ring-[#102426]/10">
+              <PremiumDealStat label="After special" value={pricing.effective} emphasis />
+              <PremiumDealStat label="Listed rent" value={pricing.listed} />
+              <PremiumDealStat label="You save" value={pricing.savings} />
             </div>
           ) : (
-            <div className="mt-3 sm:mt-4">
-              <DealStat label="Listed rent" value={pricing.listed} />
+            <div className="mt-4 overflow-hidden rounded-xl bg-[#173f3f] shadow-sm ring-1 ring-[#102426]/10">
+              <PremiumDealStat label="Listed rent" value={pricing.listed} emphasis />
             </div>
           )}
 
@@ -1180,26 +1190,28 @@ function RecommendedPropertyCard({
             </div>
           )}
 
-          <div className="mt-auto grid grid-cols-2 gap-2 pt-3 sm:flex sm:pt-4">
+          <div className="mt-auto grid grid-cols-2 gap-2 pt-4">
             <Link
               to={`/properties/${property.id}`}
-              className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#173f3f] px-3 py-2.5 text-xs font-black !text-white hover:bg-[#102426] hover:!text-white sm:gap-2 sm:px-4 sm:py-3 sm:text-sm"
+              className="inline-flex min-w-0 items-center justify-center gap-1.5 rounded-xl border border-[#b8d9d0] bg-white px-3 py-2.5 text-xs font-black !text-[#173f3f] transition hover:border-[#173f3f] hover:bg-[#f5f8f1] hover:!text-[#102426] sm:gap-2 sm:px-4 sm:py-3 sm:text-sm"
             >
               <Building2 className="h-4 w-4" />
               View Property
+              <ArrowUpRight className="hidden h-3.5 w-3.5 sm:block" />
             </Link>
 
             <button
               onClick={() => onRequestTour(property)}
               disabled={isTourRequested}
-              className={`min-w-0 flex-1 rounded-xl px-3 py-2.5 text-xs font-black sm:px-4 sm:py-3 sm:text-sm ${
+              className={`inline-flex min-w-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-black transition sm:px-4 sm:py-3 sm:text-sm ${
                 isTourRequested
                   ? "bg-[#d8efe6] text-[#1f6f63]"
                   : isTourSelected
                     ? "bg-[#173f3f] !text-white"
-                    : "bg-[#f2b84b] text-[#102426] hover:bg-[#f9d783]"
+                    : "bg-[#f2b84b] text-[#102426] shadow-sm hover:bg-[#dca33c]"
               }`}
             >
+              <CalendarCheck className="h-4 w-4 shrink-0" />
               {isTourRequested
                 ? "Tour Requested"
                 : isTourSelected
@@ -1424,11 +1436,21 @@ function RecommendationMapPanel({
   );
 }
 
-function DealStat({ label, value }) {
+function PremiumDealStat({ label, value, emphasis = false }) {
   return (
-    <div className="min-w-0 rounded-xl bg-[#f5f8f1] p-2.5 ring-1 ring-[#d7e6df] sm:rounded-2xl sm:p-4">
-      <p className="truncate text-[9px] font-bold uppercase text-[#526260] sm:text-xs" title={label}>{label}</p>
-      <p className="mt-1 whitespace-nowrap text-[clamp(10px,2.8vw,15px)] font-black leading-4 text-[#102426] sm:mt-2 sm:text-base" title={value}>{value}</p>
+    <div className={`min-w-0 px-2.5 py-3 sm:px-4 sm:py-3.5 ${emphasis ? "bg-[#102f30]" : "border-l border-white/15"}`}>
+      <p
+        className={`truncate text-[8px] font-black uppercase tracking-[0.08em] sm:text-[10px] ${emphasis ? "text-[#f2b84b]" : "text-white/60"}`}
+        title={label}
+      >
+        {label}
+      </p>
+      <p
+        className={`mt-1 whitespace-nowrap font-black leading-tight ${emphasis ? "text-[clamp(13px,3.4vw,20px)] text-white sm:text-xl" : "text-[clamp(10px,2.6vw,15px)] text-white/95 sm:text-sm"}`}
+        title={value}
+      >
+        {value}
+      </p>
     </div>
   );
 }
