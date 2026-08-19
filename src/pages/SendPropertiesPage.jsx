@@ -1,6 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { CheckCircle2, Copy, ExternalLink, Mail, MessageSquare, Search, Send } from "lucide-react";
+import {
+  AlertTriangle,
+  BedDouble,
+  CalendarDays,
+  CheckCircle2,
+  CircleDollarSign,
+  Copy,
+  ExternalLink,
+  Mail,
+  MapPin,
+  MessageSquare,
+  Search,
+  Send,
+  Sparkles,
+  Star,
+} from "lucide-react";
 import { getAnyLeadById, updateLocalLead } from "../data/leadStorage";
 import { getAllProperties } from "../data/propertyStorage";
 import {
@@ -28,6 +43,13 @@ export default function SendPropertiesPage() {
   const [saveMessage, setSaveMessage] = useState("");
   const [saveError, setSaveError] = useState("");
   const [propertySearch, setPropertySearch] = useState("");
+  const [resultView, setResultView] = useState("all");
+  const [sortMode, setSortMode] = useState("match");
+  const [matchOverrides, setMatchOverrides] = useState({
+    area: null,
+    bedrooms: null,
+    budget: null,
+  });
   const [properties, setProperties] = useState([]);
   const [propertyLoadError, setPropertyLoadError] = useState("");
   const [comparedFloorPlanItems] = useState(() => getCompareFloorPlanItems());
@@ -182,11 +204,36 @@ export default function SendPropertiesPage() {
   const displayedEmailMessage = isEmailMessageEdited ? emailMessage : defaultEmailMessage;
 
   const normalizedPropertySearch = propertySearch.trim().toLowerCase();
-
-  const filteredProperties = useMemo(() => {
-    if (!normalizedPropertySearch) return properties;
-
-    return properties.filter((property) => {
+  const renterProfile = useMemo(() => getRenterMatchProfile(lead), [lead]);
+  const matchCriteria = useMemo(
+    () => ({
+      area: matchOverrides.area ?? renterProfile.area,
+      bedrooms: matchOverrides.bedrooms ?? renterProfile.bedrooms,
+      budget: matchOverrides.budget ?? renterProfile.budget,
+      moveIn: renterProfile.moveIn,
+    }),
+    [matchOverrides, renterProfile]
+  );
+  const rankedPropertyResults = useMemo(() => {
+    return properties
+      .map((property) => ({
+        property,
+        match: scorePropertyForRenter(property, matchCriteria),
+      }))
+      .sort((left, right) => right.match.score - left.match.score);
+  }, [matchCriteria, properties]);
+  const resultCounts = useMemo(() => {
+    return rankedPropertyResults.reduce(
+      (counts, result) => {
+        counts.all += 1;
+        counts[result.match.category] += 1;
+        return counts;
+      },
+      { all: 0, best: 0, alternative: 0, overBudget: 0, verify: 0 }
+    );
+  }, [rankedPropertyResults]);
+  const filteredPropertyResults = useMemo(() => {
+    const matchingResults = rankedPropertyResults.filter(({ property, match }) => {
       const searchableFields = [
         property.name,
         property.zipcode,
@@ -199,14 +246,27 @@ export default function SendPropertiesPage() {
         property.manager,
         property.yearBuilt,
       ];
-
-      return searchableFields
+      const matchesSearch = !normalizedPropertySearch || searchableFields
         .filter(Boolean)
         .join(" ")
         .toLowerCase()
         .includes(normalizedPropertySearch);
+      const matchesView = resultView === "all" || match.category === resultView;
+
+      return matchesSearch && matchesView;
     });
-  }, [properties, normalizedPropertySearch]);
+
+    return [...matchingResults].sort((left, right) => {
+      if (sortMode === "rent") {
+        return (left.match.afterSpecial ?? Number.POSITIVE_INFINITY)
+          - (right.match.afterSpecial ?? Number.POSITIVE_INFINITY);
+      }
+      if (sortMode === "freshness") {
+        return left.match.daysSinceVerified - right.match.daysSinceVerified;
+      }
+      return right.match.score - left.match.score;
+    });
+  }, [normalizedPropertySearch, rankedPropertyResults, resultView, sortMode]);
 
   useEffect(() => {
     const syncSelectedFloorPlans = window.setTimeout(() => {
@@ -268,6 +328,51 @@ export default function SendPropertiesPage() {
       setTimeout(() => {
         setIsSavingSelections(false);
       }, 400);
+    }
+  };
+
+  const buildAutomaticShortlist = async () => {
+    if (!lead) return;
+
+    const nextIds = getAutomaticShortlist(rankedPropertyResults).map(
+      ({ property }) => property.id
+    );
+
+    if (nextIds.length === 0) {
+      setSaveError("No properties have enough matching data to build a shortlist yet.");
+      return;
+    }
+
+    const nextFloorPlanItems = selectedFloorPlanItems.filter((item) =>
+      nextIds.includes(item.propertyId)
+    );
+    const updates = {
+      recommendedPropertyIds: nextIds,
+      recommendedFloorPlanItems: nextFloorPlanItems,
+      lastTouch: "Just now",
+      status: "Recommendation Sent",
+    };
+
+    setSelectedPropertyIds(nextIds);
+    setSelectedFloorPlanItems(nextFloorPlanItems);
+    setSaveMessage("");
+    setSaveError("");
+    setIsSavingSelections(true);
+
+    try {
+      if (isLocalLead) {
+        updateLocalLead(lead.id, updates);
+      } else {
+        await updateSupabaseLeadRecommendations(lead.id, nextIds, nextFloorPlanItems);
+      }
+
+      setLead({ ...lead, ...updates });
+      setSaveMessage(`Shortlist built with ${nextIds.length} strong options. Review before sending.`);
+    } catch (error) {
+      console.error(error);
+      setSaveError("Could not save the automatic shortlist. Please try again.");
+    } finally {
+      setIsSavingSelections(false);
     }
   };
 
@@ -528,8 +633,8 @@ export default function SendPropertiesPage() {
       </Link>
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[1fr_380px]">
-        <section>
-          <div className="rounded-3xl bg-[#173f3f] p-6 text-white shadow-sm">
+        <section className="flex min-w-0 flex-col">
+          <div className="order-1 rounded-3xl bg-[#173f3f] p-6 text-white shadow-sm">
             <p className="text-sm font-bold text-[#d7e6df]">
               Send Properties
             </p>
@@ -549,7 +654,7 @@ export default function SendPropertiesPage() {
             )}
           </div>
 
-          <div className="mt-6 rounded-3xl border border-[#d7e6df] bg-white p-6 shadow-sm">
+          <div className="order-3 mt-6 rounded-3xl border border-[#d7e6df] bg-white p-6 shadow-sm">
             <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
               <div>
                 <p className="text-sm font-black uppercase tracking-wide text-[#1f6f63]">
@@ -640,7 +745,7 @@ export default function SendPropertiesPage() {
             </div>
           </div>
 
-          <div className="mt-6 rounded-3xl border border-[#d7e6df] bg-white p-6 shadow-sm">
+          <div className="order-4 mt-6 rounded-3xl border border-[#d7e6df] bg-white p-6 shadow-sm">
             <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
               <div>
                 <p className="text-sm font-black uppercase tracking-wide text-[#1f6f63]">
@@ -726,159 +831,248 @@ export default function SendPropertiesPage() {
             </button>
           </div>
 
-          <div className="mt-6 rounded-3xl border border-[#d7e6df] bg-white p-6 shadow-sm">
-            <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-              <div>
-                <h2 className="text-2xl font-black text-[#102426]">
-                  Choose Properties
-                </h2>
-
-                <p className="mt-1 text-[#526260]">
-                  Select the apartments you want this renter to see.
-                </p>
-              </div>
-
-              <div className="flex flex-col items-start gap-2 md:items-end">
-                <span className="rounded-full bg-[#e7f3ee] px-4 py-2 text-sm font-bold text-[#173f3f]">
-                  {selectedPropertyIds.length} selected • {selectedFloorPlanItems.length} floor plans
-                </span>
+          <div className="order-2 mt-6 overflow-hidden rounded-3xl border border-[#d7e6df] bg-white shadow-sm">
+            <div className="bg-[#173f3f] p-5 text-white sm:p-6">
+              <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+                <div>
+                  <p className="inline-flex items-center gap-2 text-xs font-black uppercase tracking-wide text-[#f2b84b]">
+                    <Sparkles className="h-4 w-4" />
+                    Locator Match Studio
+                  </p>
+                  <h2 className="mt-2 text-2xl font-black">Rank the strongest options first</h2>
+                  <p className="mt-1 max-w-2xl text-sm font-semibold text-white/75">
+                    Scores use the renter brief, matching floor plans, pricing, specials, availability, and data freshness.
+                  </p>
+                </div>
 
                 <button
                   type="button"
-                  onClick={textRecommendationsToRenter}
-                  disabled={isSavingSelections || selectedPropertyIds.length === 0}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#173f3f] px-5 py-3 text-sm font-bold text-white hover:bg-[#102426] disabled:cursor-not-allowed disabled:bg-[#b8d9d0] md:w-auto"
+                  onClick={buildAutomaticShortlist}
+                  disabled={isSavingSelections || rankedPropertyResults.length === 0}
+                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#f2b84b] px-4 py-3 text-sm font-black !text-[#102426] hover:bg-[#f9d783] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  <MessageSquare className="h-4 w-4" />
-                  Text Selected Properties
+                  <Star className="h-4 w-4" />
+                  Build smart shortlist
                 </button>
-
-                <p className="max-w-xs text-xs font-semibold text-[#526260] md:text-right">
-                  Opens your text app with the renter link and selected property names.
-                </p>
-
-                {isSavingSelections && (
-                  <p className="text-sm font-bold text-[#526260]">
-                    Saving recommendations...
-                  </p>
-                )}
-
-                {saveMessage && (
-                  <p className="text-sm font-bold text-[#1f6f63]">
-                    {saveMessage}
-                  </p>
-                )}
-
-                {propertyLoadError && (
-        <div className="mb-4 rounded-2xl bg-[#fde8df] p-4 text-sm font-bold text-[#b33818] ring-1 ring-[#f4b39f]">
-          {propertyLoadError}
-        </div>
-      )}
-
-      {saveError && (
-                  <p className="text-sm font-bold text-red-700">
-                    {saveError}
-                  </p>
-                )}
-
-
               </div>
             </div>
 
-            <div className="mt-5 flex flex-col gap-3 md:flex-row md:items-center">
-              <label className="relative block flex-1">
-                <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[#6c7a77]" />
-                <input
-                  type="search"
-                  value={propertySearch}
-                  onChange={(event) => setPropertySearch(event.target.value)}
-                  placeholder="Search property name, ZIP, city, or state"
-                  className="w-full rounded-2xl border border-[#d7e6df] bg-[#f5f8f1] py-3 pl-12 pr-4 text-sm font-bold text-[#102426] outline-none transition placeholder:text-[#6c7a77] focus:border-[#2d7dd2] focus:bg-white"
-                />
-              </label>
+            <div className="border-b border-[#d7e6df] bg-[#f5f8f1] p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-black uppercase text-[#1f6f63]">Renter brief</p>
+                  <p className="mt-1 text-sm font-semibold text-[#526260]">
+                    Adjust these criteria to recalculate every match instantly.
+                  </p>
+                </div>
+                <span className="rounded-full bg-white px-3 py-1.5 text-xs font-black text-[#173f3f] ring-1 ring-[#d7e6df]">
+                  {selectedPropertyIds.length} properties • {selectedFloorPlanItems.length} floor plans
+                </span>
+              </div>
 
-              <p className="text-sm font-bold text-[#526260] md:min-w-36 md:text-right">
-                Showing {filteredProperties.length} of {properties.length}
-              </p>
+              <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                <MatchInput icon={MapPin} label="Preferred area">
+                  <input
+                    value={matchCriteria.area}
+                    onChange={(event) => setMatchOverrides((current) => ({ ...current, area: event.target.value }))}
+                    placeholder="Any area"
+                    className="w-full bg-transparent text-sm font-black text-[#102426] outline-none"
+                  />
+                </MatchInput>
+                <MatchInput icon={CircleDollarSign} label="Max budget">
+                  <input
+                    inputMode="numeric"
+                    value={matchCriteria.budget}
+                    onChange={(event) => setMatchOverrides((current) => ({ ...current, budget: event.target.value }))}
+                    placeholder="No maximum"
+                    className="w-full bg-transparent text-sm font-black text-[#102426] outline-none"
+                  />
+                </MatchInput>
+                <MatchInput icon={BedDouble} label="Bedrooms">
+                  <select
+                    value={matchCriteria.bedrooms}
+                    onChange={(event) => setMatchOverrides((current) => ({ ...current, bedrooms: event.target.value }))}
+                    className="w-full bg-transparent text-sm font-black text-[#102426] outline-none"
+                  >
+                    <option value="">Any beds</option>
+                    <option value="Studio">Studio</option>
+                    <option value="1 Bed">1 bedroom</option>
+                    <option value="2 Bed">2 bedrooms</option>
+                    <option value="3 Bed">3 bedrooms</option>
+                    <option value="4 Bed">4 bedrooms</option>
+                  </select>
+                </MatchInput>
+                <MatchInput icon={CalendarDays} label="Move-in">
+                  <p className="truncate text-sm font-black text-[#102426]">
+                    {matchCriteria.moveIn || "Not provided"}
+                  </p>
+                </MatchInput>
+              </div>
             </div>
 
-            <div className="mt-6 space-y-4">
-              {filteredProperties.length > 0 ? (
-                filteredProperties.map((property) => {
-                  const isSelected = selectedPropertyIds.includes(property.id);
-                  const primaryImage = getPropertyPrimaryImage(property);
-                  const managerName = property.managementCompany || property.manager;
-                  const locationLabel = [
-                    property.city,
-                    property.state,
-                    property.zipcode || property.zip,
-                  ].filter(Boolean).join(", ");
+            <div className="p-4 sm:p-5">
+              {(propertyLoadError || saveError || saveMessage || isSavingSelections) && (
+                <div className="mb-4 space-y-2">
+                  {propertyLoadError && <StatusNotice tone="error">{propertyLoadError}</StatusNotice>}
+                  {saveError && <StatusNotice tone="error">{saveError}</StatusNotice>}
+                  {saveMessage && <StatusNotice tone="success">{saveMessage}</StatusNotice>}
+                  {isSavingSelections && <StatusNotice>Saving recommendations...</StatusNotice>}
+                </div>
+              )}
 
-                  return (
-                    <button
-                      type="button"
-                      key={property.id}
-                      onClick={() => toggleProperty(property.id)}
-                      className={`w-full rounded-2xl border p-4 text-left transition ${isSelected
-                        ? "border-[#173f3f] bg-[#f5f8f1]"
-                        : "border-[#d7e6df] bg-white hover:bg-[#f5f8f1]"
+              <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_auto]">
+                <label className="relative block min-w-0">
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#526260]" />
+                  <input
+                    type="search"
+                    value={propertySearch}
+                    onChange={(event) => setPropertySearch(event.target.value)}
+                    placeholder="Search property, area, ZIP, or manager"
+                    className="h-11 w-full rounded-xl border border-[#d7e6df] bg-white pl-10 pr-3 text-sm font-bold text-[#102426] outline-none focus:border-[#2d7dd2]"
+                  />
+                </label>
+                <select
+                  value={sortMode}
+                  onChange={(event) => setSortMode(event.target.value)}
+                  className="h-11 rounded-xl border border-[#d7e6df] bg-white px-3 text-sm font-black text-[#102426] outline-none focus:border-[#2d7dd2]"
+                >
+                  <option value="match">Sort: best match</option>
+                  <option value="rent">Sort: lowest rent</option>
+                  <option value="freshness">Sort: recently verified</option>
+                </select>
+              </div>
+
+              <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+                {[
+                  ["all", "All"],
+                  ["best", "Best matches"],
+                  ["alternative", "Alternatives"],
+                  ["verify", "Needs verification"],
+                  ["overBudget", "Over budget"],
+                ].map(([value, label]) => (
+                  <button
+                    type="button"
+                    key={value}
+                    onClick={() => setResultView(value)}
+                    className={`shrink-0 rounded-full px-3 py-2 text-xs font-black transition ${resultView === value
+                      ? "bg-[#173f3f] !text-white"
+                      : "bg-[#f5f8f1] text-[#526260] ring-1 ring-[#d7e6df] hover:bg-[#e7f3ee]"
+                    }`}
+                  >
+                    {label} {resultCounts[value]}
+                  </button>
+                ))}
+              </div>
+
+              <div className="mt-4 space-y-3">
+                {filteredPropertyResults.length > 0 ? (
+                  filteredPropertyResults.map(({ property, match }) => {
+                    const isSelected = selectedPropertyIds.includes(property.id);
+                    const primaryImage = getPropertyPrimaryImage(property);
+                    const locationLabel = [property.area, property.city, property.state]
+                      .filter(Boolean)
+                      .join(" • ");
+
+                    return (
+                      <article
+                        key={property.id}
+                        className={`overflow-hidden rounded-2xl border transition ${isSelected
+                          ? "border-[#173f3f] bg-[#f8fbf9] shadow-sm"
+                          : "border-[#d7e6df] bg-white hover:border-[#a9cfc2] hover:shadow-sm"
                         }`}
-                    >
-                      <div className="flex flex-col gap-4 md:flex-row md:items-center">
-                        <img
-                          src={primaryImage}
-                          alt={property.name}
-                          loading="lazy"
-                          decoding="async"
-                          className="h-32 w-full rounded-2xl object-cover md:w-44"
-                        />
-
-                        <div className="flex-1">
-                          <div className="flex flex-wrap items-center gap-3">
-                            <h3 className="text-xl font-black text-[#102426]">
-                              {property.name}
-                            </h3>
-
-                            {isSelected && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[#d8efe6] px-3 py-1 text-xs font-bold text-[#1f6f63]">
-                                <CheckCircle2 className="h-4 w-4" />
-                                Selected
-                              </span>
-                            )}
+                      >
+                        <div className="grid md:grid-cols-[148px_minmax(0,1fr)]">
+                          <div className="relative h-36 md:h-full md:min-h-[190px]">
+                            <img
+                              src={primaryImage}
+                              alt={property.name}
+                              loading="lazy"
+                              decoding="async"
+                              className="absolute inset-0 h-full w-full object-cover"
+                            />
+                            <span className="absolute left-3 top-3 rounded-full bg-[#102426]/90 px-2.5 py-1 text-xs font-black !text-white shadow-sm">
+                              {match.score}% match
+                            </span>
                           </div>
 
-                          <p className="mt-1 text-sm font-semibold text-[#526260]">
-                            {locationLabel || property.area} - Managed by {managerName}
-                          </p>
-                          {property.yearBuilt && (
-                            <p className="mt-1 text-xs font-bold text-[#6c7a77]">
-                              Built {property.yearBuilt}
-                            </p>
-                          )}
+                          <div className="min-w-0 p-4">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h3 className="truncate text-lg font-black text-[#102426]">{property.name}</h3>
+                                  <MatchCategoryBadge category={match.category} />
+                                </div>
+                                <p className="mt-1 flex items-center gap-1.5 truncate text-xs font-bold text-[#526260]">
+                                  <MapPin className="h-3.5 w-3.5 shrink-0 text-[#2d7dd2]" />
+                                  {locationLabel || property.address || "Location not listed"}
+                                </p>
+                              </div>
 
-                          <div className="mt-4 flex flex-wrap gap-2">
-                            <PropertyBadge label={property.rent} />
-                            <PropertyBadge label={property.special} />
-                            {property.belowMarketPercent && (
-                              <PropertyBadge label={`${property.belowMarketPercent} special value`} />
-                            )}
-                            {property.savings && (
-                              <PropertyBadge label={`Special value ${property.savings}`} />
+                              <button
+                                type="button"
+                                onClick={() => toggleProperty(property.id)}
+                                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-black ${isSelected
+                                  ? "bg-[#e7f3ee] text-[#173f3f] ring-1 ring-[#a9cfc2]"
+                                  : "bg-[#173f3f] !text-white hover:bg-[#102426]"
+                                }`}
+                              >
+                                {isSelected && <CheckCircle2 className="h-3.5 w-3.5" />}
+                                {isSelected ? "Selected" : "Add"}
+                              </button>
+                            </div>
+
+                            <div className="mt-3 grid grid-cols-3 gap-2">
+                              <MatchMetric label="After special" value={formatMatchPrice(match.afterSpecial)} emphasized />
+                              <MatchMetric label="Listed rent" value={formatMatchPrice(match.listedRent)} />
+                              <MatchMetric
+                                label="Exact plans"
+                                value={match.matchedFloorPlans > 0 ? String(match.matchedFloorPlans) : "None"}
+                              />
+                            </div>
+
+                            <div className="mt-3 grid gap-2 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
+                              <div className="min-w-0">
+                                <p className="text-[10px] font-black uppercase text-[#526260]">Why it ranks here</p>
+                                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                  {match.reasons.map((reason) => (
+                                    <span key={reason} className="rounded-md bg-[#f5f8f1] px-2 py-1 text-[10px] font-bold text-[#173f3f]">
+                                      {reason}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                              <p className="text-xs font-black text-[#8a5b0a] lg:max-w-[180px] lg:text-right">
+                                {match.special || "No current special listed"}
+                              </p>
+                            </div>
+
+                            {match.warning && (
+                              <p className="mt-2 flex items-start gap-1.5 text-[11px] font-bold text-[#b42318]">
+                                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                                {match.warning}
+                              </p>
                             )}
                           </div>
                         </div>
-                      </div>
+                      </article>
+                    );
+                  })
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-[#b8d9d0] bg-[#f5f8f1] p-6 text-center">
+                    <p className="text-sm font-bold text-[#173f3f]">No properties match these filters.</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPropertySearch("");
+                        setResultView("all");
+                      }}
+                      className="mt-2 text-xs font-black text-[#2d7dd2] underline"
+                    >
+                      Show all properties
                     </button>
-                  );
-                })
-              ) : (
-                <div className="rounded-2xl border border-dashed border-[#b8d9d0] bg-[#f5f8f1] p-6 text-center">
-                  <p className="text-sm font-bold text-[#173f3f]">
-                    No properties match "{propertySearch.trim()}".
-                  </p>
-                </div>
-              )}
-            </div>
+                  </div>
+                )}
+              </div>
 
             {selectedProperties.length > 0 && (
               <div className="mt-6 rounded-3xl border border-[#d7e6df] bg-[#f5f8f1] p-5">
@@ -980,9 +1174,77 @@ export default function SendPropertiesPage() {
               </div>
             )}
           </div>
+          </div>
         </section>
 
         <aside className="space-y-6">
+          <div className="rounded-3xl border border-[#a9cfc2] bg-white p-5 shadow-sm xl:sticky xl:top-20 xl:z-10">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-black uppercase text-[#1f6f63]">Current shortlist</p>
+                <h2 className="mt-1 text-xl font-black text-[#102426]">
+                  {selectedPropertyIds.length} selected
+                </h2>
+              </div>
+              <span className="rounded-full bg-[#e7f3ee] px-2.5 py-1 text-xs font-black text-[#173f3f]">
+                Max 5 suggested
+              </span>
+            </div>
+
+            <div className="mt-4 space-y-2">
+              {selectedProperties.length > 0 ? (
+                selectedProperties.slice(0, 5).map((property) => {
+                  const result = rankedPropertyResults.find(({ property: item }) => item.id === property.id);
+
+                  return (
+                    <div key={property.id} className="flex items-center gap-2.5 rounded-xl bg-[#f5f8f1] p-2.5 ring-1 ring-[#d7e6df]">
+                      <img
+                        src={getPropertyPrimaryImage(property)}
+                        alt=""
+                        loading="lazy"
+                        className="h-10 w-10 shrink-0 rounded-lg object-cover"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-black text-[#102426]">{property.name}</p>
+                        <p className="mt-0.5 truncate text-[10px] font-bold text-[#526260]">
+                          {result ? `${result.match.score}% match • ${formatMatchPrice(result.match.afterSpecial)}` : "Selected"}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => toggleProperty(property.id)}
+                        className="rounded-lg px-2 py-1 text-[10px] font-black text-[#b42318] hover:bg-[#fff0ea]"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  );
+                })
+              ) : (
+                <p className="rounded-xl bg-[#f5f8f1] p-3 text-xs font-semibold leading-5 text-[#526260]">
+                  Add properties manually or build a smart shortlist from the renter brief.
+                </p>
+              )}
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => saveSelections()}
+                disabled={isSavingSelections || selectedPropertyIds.length === 0}
+                className="rounded-xl bg-[#173f3f] px-3 py-2.5 text-xs font-black !text-white hover:bg-[#102426] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Save shortlist
+              </button>
+              <Link
+                to={`/r/${lead.token}`}
+                className="rounded-xl bg-[#e7f3ee] px-3 py-2.5 text-center text-xs font-black text-[#173f3f] ring-1 ring-[#a9cfc2] hover:bg-[#d8efe6]"
+              >
+                Preview page
+              </Link>
+            </div>
+          </div>
+
           <div className="rounded-3xl border border-[#d7e6df] bg-white p-6 shadow-sm">
             <h2 className="text-2xl font-black text-[#102426]">
               Lead Snapshot
@@ -1143,45 +1405,277 @@ export default function SendPropertiesPage() {
             </p>
           </div>
 
-          <div className="rounded-3xl border border-[#d7e6df] bg-white p-6 shadow-sm">
-            <h2 className="text-2xl font-black text-[#102426]">
-              Selected Summary
-            </h2>
-
-            <div className="mt-4 space-y-3">
-              {selectedProperties.length > 0 ? (
-                selectedProperties.map((property) => (
-                  <div
-                    key={property.id}
-                    className="rounded-2xl bg-[#f5f8f1] p-4"
-                  >
-                    <p className="font-black text-[#102426]">
-                      {property.name}
-                    </p>
-                    <p className="mt-1 text-sm text-[#526260]">
-                      {property.effectiveRent}/mo effective - {property.savings} savings
-                    </p>
-                  </div>
-                ))
-              ) : (
-                <p className="rounded-2xl bg-[#f5f8f1] p-4 text-sm text-[#526260]">
-                  Select at least one property to build a recommendation list.
-                </p>
-              )}
-            </div>
-          </div>
         </aside>
       </div>
     </div>
   );
 }
 
-function PropertyBadge({ label }) {
+function MatchInput({ children, icon: Icon, label }) {
   return (
-    <span className="rounded-full bg-white px-3 py-1 text-xs font-bold text-[#173f3f] shadow-sm">
+    <label className="flex min-w-0 items-center gap-2.5 rounded-xl bg-white px-3 py-2.5 ring-1 ring-[#d7e6df] focus-within:ring-2 focus-within:ring-[#2d7dd2]">
+      <Icon className="h-4 w-4 shrink-0 text-[#1f6f63]" />
+      <span className="min-w-0 flex-1">
+        <span className="block text-[9px] font-black uppercase text-[#526260]">{label}</span>
+        <span className="mt-0.5 block min-w-0">{children}</span>
+      </span>
+    </label>
+  );
+}
+
+function MatchMetric({ emphasized = false, label, value }) {
+  return (
+    <div className={`min-w-0 rounded-xl px-2.5 py-2 ring-1 ${emphasized
+      ? "bg-[#e7f3ee] ring-[#a9cfc2]"
+      : "bg-[#f5f8f1] ring-[#d7e6df]"
+    }`}>
+      <p className="truncate text-[9px] font-black uppercase text-[#526260]">{label}</p>
+      <p className="mt-0.5 truncate text-xs font-black text-[#102426] sm:text-sm">{value}</p>
+    </div>
+  );
+}
+
+function MatchCategoryBadge({ category }) {
+  const categoryStyles = {
+    best: ["Best match", "bg-[#e7f3ee] text-[#1f6f63] ring-[#a9cfc2]"],
+    alternative: ["Alternative", "bg-[#eef5ff] text-[#174a7c] ring-[#b8d9f0]"],
+    overBudget: ["Over budget", "bg-[#fff0ea] text-[#b42318] ring-[#f4b6aa]"],
+    verify: ["Verify", "bg-[#fff8e6] text-[#8a5b0a] ring-[#f2d08a]"],
+  };
+  const [label, className] = categoryStyles[category] || categoryStyles.verify;
+
+  return (
+    <span className={`rounded-full px-2 py-0.5 text-[9px] font-black uppercase ring-1 ${className}`}>
       {label}
     </span>
   );
+}
+
+function StatusNotice({ children, tone = "neutral" }) {
+  const toneClass = tone === "error"
+    ? "bg-[#fff0ea] text-[#b42318] ring-[#f4b6aa]"
+    : tone === "success"
+      ? "bg-[#e7f3ee] text-[#1f6f63] ring-[#a9cfc2]"
+      : "bg-[#f5f8f1] text-[#526260] ring-[#d7e6df]";
+
+  return <p className={`rounded-xl px-3 py-2 text-xs font-bold ring-1 ${toneClass}`}>{children}</p>;
+}
+
+function getRenterMatchProfile(lead) {
+  const preferenceParts = String(lead?.preference || "")
+    .split("-")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const preferenceBudget = preferenceParts.find((part) => /budget|\$|\d{3,}/i.test(part));
+  const preferenceBedrooms = preferenceParts.find((part) => /studio|\b\d+\s*(?:bed|bd)/i.test(part));
+  const preferenceArea = preferenceParts.find(
+    (part) => part !== preferenceBudget && part !== preferenceBedrooms
+  );
+
+  return {
+    area: String(lead?.area || lead?.preferredArea || preferenceArea || ""),
+    bedrooms: String(lead?.bedrooms || lead?.bedroomsNeeded || preferenceBedrooms || ""),
+    budget: String(lead?.budget || preferenceBudget || "").replace(/\s*budget\s*/i, "").trim(),
+    moveIn: lead?.moveIn || lead?.moveInDate || "",
+  };
+}
+
+function scorePropertyForRenter(property, criteria) {
+  const allFloorPlans = getPropertyFloorPlanRecommendationItems(property);
+  const targetBeds = parseBedroomCount(criteria.bedrooms);
+  const exactFloorPlans = targetBeds === null
+    ? allFloorPlans
+    : allFloorPlans.filter((plan) => parseBedroomCount(plan.beds, plan.floorPlanName) === targetBeds);
+  const pricingPlans = exactFloorPlans.length > 0 ? exactFloorPlans : allFloorPlans;
+  const listedPrices = pricingPlans
+    .map((plan) => parseMoney(plan.rent))
+    .filter((value) => value !== null);
+  const effectivePrices = pricingPlans
+    .map((plan) => parseMoney(plan.effectiveRent) ?? parseMoney(plan.rent))
+    .filter((value) => value !== null);
+  const listedRent = minNumber(listedPrices) ?? parseMoney(property.rent || property.startingRent);
+  const afterSpecial = minNumber(effectivePrices)
+    ?? parseMoney(property.effectiveRent)
+    ?? listedRent;
+  const budget = parseMoney(criteria.budget);
+  const propertyLocation = [property.area, property.neighborhood, property.city, property.address]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  const preferredArea = String(criteria.area || "").trim().toLowerCase();
+  const areaMatch = !preferredArea || propertyLocation.includes(preferredArea);
+  const hasExactBedroom = targetBeds === null || exactFloorPlans.length > 0;
+  const availableExactPlans = exactFloorPlans.filter((plan) => hasAvailability(plan.available));
+  const availabilityKnown = availableExactPlans.length > 0
+    || exactFloorPlans.some((plan) => String(plan.available || "").trim());
+  const special = getMeaningfulSpecial(
+    pricingPlans.find((plan) => getMeaningfulSpecial(plan.special))?.special || property.special
+  );
+  const daysSinceVerified = getDaysSincePropertyVerification(property);
+  const withinBudget = budget === null || afterSpecial === null || afterSpecial <= budget;
+  const overBudgetPercent = budget && afterSpecial ? (afterSpecial - budget) / budget : 0;
+  let score = 0;
+  const reasons = [];
+
+  if (targetBeds === null) {
+    score += 18;
+    reasons.push("Bedroom flexible");
+  } else if (hasExactBedroom) {
+    score += 25;
+    reasons.push(`${formatBedroomLabel(criteria.bedrooms)} plan found`);
+  }
+
+  if (budget === null) {
+    score += 12;
+  } else if (afterSpecial === null) {
+    score += 4;
+  } else if (withinBudget) {
+    score += 25;
+    reasons.push(`${formatMoney(budget - afterSpecial)} under budget`);
+  } else if (overBudgetPercent <= 0.1) {
+    score += 12;
+    reasons.push("Near budget");
+  }
+
+  if (!preferredArea) {
+    score += 10;
+  } else if (areaMatch) {
+    score += 20;
+    reasons.push("Preferred area");
+  } else if (String(property.city || "").toLowerCase() === "dallas") {
+    score += 8;
+  }
+
+  if (availableExactPlans.length > 0) {
+    score += 10;
+    reasons.push("Availability listed");
+  } else if (availabilityKnown) {
+    score += 5;
+  }
+
+  if (special && afterSpecial !== null && listedRent !== null && afterSpecial < listedRent) {
+    score += 10;
+    reasons.push("Verified savings");
+  } else if (special) {
+    score += 6;
+    reasons.push("Special listed");
+  }
+
+  if (daysSinceVerified <= 14) score += 10;
+  else if (daysSinceVerified <= 30) score += 6;
+  else if (daysSinceVerified <= 90) score += 3;
+
+  score = Math.min(100, Math.round(score));
+
+  let category = "alternative";
+  if (budget !== null && afterSpecial !== null && overBudgetPercent > 0.1) category = "overBudget";
+  else if (!hasExactBedroom || afterSpecial === null || !availabilityKnown) category = "verify";
+  else if (score >= 75) category = "best";
+
+  let warning = "";
+  if (!hasExactBedroom) warning = `No exact ${formatBedroomLabel(criteria.bedrooms)} floor plan is listed.`;
+  else if (afterSpecial === null) warning = "Pricing needs verification before this is sent.";
+  else if (!availabilityKnown) warning = "Matching floor-plan availability needs verification.";
+  else if (!withinBudget) warning = `${formatMoney(afterSpecial - budget)} above the renter budget.`;
+  else if (daysSinceVerified > 30) warning = "Property data may need a fresh verification.";
+
+  return {
+    afterSpecial,
+    category,
+    daysSinceVerified,
+    listedRent,
+    matchedFloorPlans: exactFloorPlans.length,
+    reasons: reasons.slice(0, 3),
+    score,
+    special,
+    warning,
+  };
+}
+
+function getAutomaticShortlist(rankedResults) {
+  const eligible = rankedResults.filter(({ match }) => match.category !== "overBudget");
+  const chosen = [];
+  const addResult = (result) => {
+    if (result && !chosen.some(({ property }) => property.id === result.property.id)) {
+      chosen.push(result);
+    }
+  };
+
+  eligible.filter(({ match }) => match.category === "best").slice(0, 3).forEach(addResult);
+  addResult(
+    [...eligible]
+      .filter(({ match }) => match.afterSpecial !== null)
+      .sort((left, right) => left.match.afterSpecial - right.match.afterSpecial)[0]
+  );
+  addResult(
+    [...eligible]
+      .filter(({ match }) => match.special)
+      .sort((left, right) => right.match.score - left.match.score)[0]
+  );
+  eligible.forEach((result) => {
+    if (chosen.length < 5) addResult(result);
+  });
+
+  return chosen.slice(0, 5);
+}
+
+function parseMoney(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  const match = String(value ?? "").replace(/,/g, "").match(/-?\d+(?:\.\d+)?/);
+  if (!match) return null;
+  const amount = Number(match[0]);
+  return Number.isFinite(amount) ? amount : null;
+}
+
+function minNumber(values) {
+  return values.length > 0 ? Math.min(...values) : null;
+}
+
+function parseBedroomCount(value, fallbackName = "") {
+  const normalizedValue = String(value ?? "").trim();
+  const normalizedFallback = String(fallbackName || "").trim();
+  if (/studio/i.test(normalizedValue) || normalizedValue === "0" || /studio/i.test(normalizedFallback)) {
+    return 0;
+  }
+  if (!normalizedValue) return null;
+  const match = normalizedValue.match(/(\d+(?:\.\d+)?)/);
+  return match ? Number(match[1]) : null;
+}
+
+function hasAvailability(value) {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  if (!normalized || /unavailable|none|^0(?:\D|$)/.test(normalized)) return false;
+  return /available|unit|\d/.test(normalized);
+}
+
+function getMeaningfulSpecial(value) {
+  const normalized = String(value ?? "").trim();
+  if (!normalized || /no special|none|contact/i.test(normalized)) return "";
+  return normalized;
+}
+
+function getDaysSincePropertyVerification(property) {
+  const dateValue = property.lastVerified
+    || property.verifiedAt
+    || property.updatedAt
+    || property.updated_at
+    || property.updated;
+  const timestamp = Date.parse(dateValue);
+  if (!Number.isFinite(timestamp)) return Number.POSITIVE_INFINITY;
+  return Math.max(0, Math.floor((Date.now() - timestamp) / 86400000));
+}
+
+function formatMatchPrice(value) {
+  return value === null ? "Verify" : formatMoney(value);
+}
+
+function formatMoney(value) {
+  if (!Number.isFinite(Number(value))) return "$0";
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 0,
+  }).format(Number(value));
 }
 
 function formatBedroomLabel(value, fallbackName = "") {
