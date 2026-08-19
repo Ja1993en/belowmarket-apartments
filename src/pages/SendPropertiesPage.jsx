@@ -31,6 +31,11 @@ import {
   updateSupabaseLeadRecommendations,
 } from "../data/supabaseLeadStorage";
 import { isLocalFallbackEnabled } from "../data/supabaseClient";
+import {
+  buildLocationSearchContext,
+  getLocationInterpretation,
+  matchPropertyToLocation,
+} from "../utils/locationMatching";
 
 
 export default function SendPropertiesPage() {
@@ -214,14 +219,18 @@ export default function SendPropertiesPage() {
     }),
     [matchOverrides, renterProfile]
   );
+  const locationMatchContext = useMemo(
+    () => buildLocationSearchContext(properties, matchCriteria.area),
+    [matchCriteria.area, properties]
+  );
   const rankedPropertyResults = useMemo(() => {
     return properties
       .map((property) => ({
         property,
-        match: scorePropertyForRenter(property, matchCriteria),
+        match: scorePropertyForRenter(property, matchCriteria, locationMatchContext),
       }))
       .sort((left, right) => right.match.score - left.match.score);
-  }, [matchCriteria, properties]);
+  }, [locationMatchContext, matchCriteria, properties]);
   const resultCounts = useMemo(() => {
     return rankedPropertyResults.reduce(
       (counts, result) => {
@@ -908,6 +917,12 @@ export default function SendPropertiesPage() {
                   </p>
                 </MatchInput>
               </div>
+              {matchCriteria.area && (
+                <p className="mt-3 flex items-start gap-2 rounded-xl bg-white px-3 py-2 text-xs font-bold leading-5 text-[#173f3f] ring-1 ring-[#a9cfc2]">
+                  <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2d7dd2]" />
+                  <span>{getLocationInterpretation(locationMatchContext)}</span>
+                </p>
+              )}
             </div>
 
             <div className="p-4 sm:p-5">
@@ -1480,7 +1495,7 @@ function getRenterMatchProfile(lead) {
   };
 }
 
-function scorePropertyForRenter(property, criteria) {
+function scorePropertyForRenter(property, criteria, locationContext) {
   const allFloorPlans = getPropertyFloorPlanRecommendationItems(property);
   const targetBeds = parseBedroomCount(criteria.bedrooms);
   const exactFloorPlans = targetBeds === null
@@ -1498,12 +1513,8 @@ function scorePropertyForRenter(property, criteria) {
     ?? parseMoney(property.effectiveRent)
     ?? listedRent;
   const budget = parseMoney(criteria.budget);
-  const propertyLocation = [property.area, property.neighborhood, property.city, property.address]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-  const preferredArea = String(criteria.area || "").trim().toLowerCase();
-  const areaMatch = !preferredArea || propertyLocation.includes(preferredArea);
+  const preferredArea = String(criteria.area || "").trim();
+  const locationMatch = matchPropertyToLocation(property, locationContext);
   const hasExactBedroom = targetBeds === null || exactFloorPlans.length > 0;
   const availableExactPlans = exactFloorPlans.filter((plan) => hasAvailability(plan.available));
   const availabilityKnown = availableExactPlans.length > 0
@@ -1539,11 +1550,9 @@ function scorePropertyForRenter(property, criteria) {
 
   if (!preferredArea) {
     score += 10;
-  } else if (areaMatch) {
-    score += 20;
-    reasons.push("Preferred area");
-  } else if (String(property.city || "").toLowerCase() === "dallas") {
-    score += 8;
+  } else if (locationMatch.matches) {
+    score += locationMatch.confidence === "nearby" ? 12 : locationMatch.confidence === "approximate" ? 10 : 20;
+    reasons.push(locationMatch.reason);
   }
 
   if (availableExactPlans.length > 0) {
@@ -1570,10 +1579,14 @@ function scorePropertyForRenter(property, criteria) {
   let category = "alternative";
   if (budget !== null && afterSpecial !== null && overBudgetPercent > 0.1) category = "overBudget";
   else if (!hasExactBedroom || afterSpecial === null || !availabilityKnown) category = "verify";
-  else if (score >= 75) category = "best";
+  else if (
+    (!preferredArea || (locationMatch.matches && locationMatch.confidence !== "approximate"))
+    && score >= 75
+  ) category = "best";
 
   let warning = "";
-  if (!hasExactBedroom) warning = `No exact ${formatBedroomLabel(criteria.bedrooms)} floor plan is listed.`;
+  if (preferredArea && !locationMatch.matches) warning = locationMatch.reason;
+  else if (!hasExactBedroom) warning = `No exact ${formatBedroomLabel(criteria.bedrooms)} floor plan is listed.`;
   else if (afterSpecial === null) warning = "Pricing needs verification before this is sent.";
   else if (!availabilityKnown) warning = "Matching floor-plan availability needs verification.";
   else if (!withinBudget) warning = `${formatMoney(afterSpecial - budget)} above the renter budget.`;
@@ -1584,6 +1597,7 @@ function scorePropertyForRenter(property, criteria) {
     category,
     daysSinceVerified,
     listedRent,
+    locationMatches: !preferredArea || locationMatch.matches,
     matchedFloorPlans: exactFloorPlans.length,
     reasons: reasons.slice(0, 3),
     score,
@@ -1593,7 +1607,9 @@ function scorePropertyForRenter(property, criteria) {
 }
 
 function getAutomaticShortlist(rankedResults) {
-  const eligible = rankedResults.filter(({ match }) => match.category !== "overBudget");
+  const eligible = rankedResults.filter(
+    ({ match }) => match.category !== "overBudget" && match.locationMatches
+  );
   const chosen = [];
   const addResult = (result) => {
     if (result && !chosen.some(({ property }) => property.id === result.property.id)) {

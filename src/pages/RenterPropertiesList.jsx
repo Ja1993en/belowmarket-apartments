@@ -18,6 +18,11 @@ import {
 } from "../data/supabaseTourStorage";
 import { saveLeadEventInBackground } from "../data/supabaseLeadEvents";
 import { isLocalFallbackEnabled } from "../data/supabaseClient";
+import {
+  buildLocationSearchContext,
+  getLocationInterpretation,
+  matchPropertyToLocation,
+} from "../utils/locationMatching";
 
 import {
   getAnyLeadByToken,
@@ -386,6 +391,10 @@ export default function RenterPropertiesList() {
       allRecommendedProperties.filter((property) => property.status === "Live"),
     [allRecommendedProperties]
   );
+  const preferredLocationContext = useMemo(
+    () => buildLocationSearchContext(properties, getLeadPreferredArea(lead)),
+    [lead, properties]
+  );
   const recommendedFloorPlansByPropertyId = recommendedFloorPlanItems.reduce(
     (itemsByPropertyId, floorPlanItem) => {
       if (!floorPlanItem?.propertyId) return itemsByPropertyId;
@@ -629,6 +638,13 @@ export default function RenterPropertiesList() {
             )}
           </div>
 
+          {preferredLocationContext.isLocationQuery && (
+            <p className="mt-3 flex items-start gap-2 rounded-xl bg-[#e7f3ee] px-3 py-2 text-xs font-bold leading-5 text-[#173f3f] ring-1 ring-[#a9cfc2]">
+              <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{getLocationInterpretation(preferredLocationContext)}</span>
+            </p>
+          )}
+
           {recommendedProperties.length > 0 ? (
             <div className="mt-5 grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(300px,36vw)] md:items-start lg:grid-cols-[minmax(0,1fr)_minmax(340px,36vw)] xl:grid-cols-[minmax(0,1fr)_minmax(420px,38vw)]">
               <div className="order-1 min-w-0">
@@ -639,6 +655,7 @@ export default function RenterPropertiesList() {
                       property={property}
                       recommendedFloorPlans={recommendedFloorPlansByPropertyId[property.id] || []}
                       lead={lead}
+                      locationContext={preferredLocationContext}
                       requestedPropertyIds={requestedPropertyIds}
                       selectedTourPropertyId={selectedTourProperty?.id}
                       isHighlighted={hoveredPropertyId === property.id}
@@ -964,21 +981,11 @@ function getBedroomNumber(value) {
   return match ? Number(match[0]) : null;
 }
 
-function buildRecommendationFit(property, recommendedFloorPlans, lead) {
+function buildRecommendationFit(property, recommendedFloorPlans, lead, locationContext) {
   const targetArea = getLeadPreferredArea(lead);
   const targetBeds = getBedroomNumber(lead?.bedrooms);
   const budget = parseFirstCurrencyAmount(lead?.budget);
-  const propertyLocation = [property.area, property.city, getPropertyAddressLabel(property)]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-  const normalizedTargetArea = targetArea.toLowerCase();
-  const exactAreaMatch = Boolean(
-    normalizedTargetArea && propertyLocation.includes(normalizedTargetArea)
-  );
-  const isDallasAlternative = Boolean(
-    normalizedTargetArea.includes("dallas") && propertyLocation.includes("dallas")
-  );
+  const locationMatch = matchPropertyToLocation(property, locationContext);
   const matchingPlans = recommendedFloorPlans.filter(
     (item) => targetBeds === null || getBedroomNumber(item.beds) === targetBeds
   );
@@ -993,17 +1000,17 @@ function buildRecommendationFit(property, recommendedFloorPlans, lead) {
   const hasExactBedroomPlan = targetBeds !== null && matchingPlans.length > 0;
   const isWithinBudget = Boolean(budget && comparisonPrice && comparisonPrice <= budget);
 
-  if (hasExactBedroomPlan && isWithinBudget && exactAreaMatch) {
+  if (hasExactBedroomPlan && isWithinBudget && locationMatch.matches) {
     return {
       label: "Strong match",
-      detail: `${formatBedroomLabel(lead.bedrooms)} layout selected, within ${formatRenterBudget(lead.budget)}, in ${targetArea}.`,
+      detail: `${formatBedroomLabel(lead.bedrooms)} layout selected, within ${formatRenterBudget(lead.budget)}. ${locationMatch.reason}.`,
       tone: "strong",
     };
   }
 
   if (hasExactBedroomPlan && isWithinBudget) {
     return {
-      label: isDallasAlternative ? "Dallas alternative" : "Alternative area",
+      label: "Alternative area",
       detail: `${formatBedroomLabel(lead.bedrooms)} layout selected within ${formatRenterBudget(lead.budget)}; location differs from ${targetArea || "your preferred area"}.`,
       tone: "alternative",
     };
@@ -1026,9 +1033,11 @@ function buildRecommendationFit(property, recommendedFloorPlans, lead) {
   }
 
   return {
-    label: exactAreaMatch ? "Preferred-area option" : "Fit to confirm",
-    detail: `${formatBedroomLabel(lead.bedrooms)} pricing and availability still need confirmation.`,
-    tone: exactAreaMatch ? "strong" : "confirm",
+    label: locationMatch.matches ? "Preferred-area option" : "Fit to confirm",
+    detail: locationMatch.matches
+      ? `${formatBedroomLabel(lead.bedrooms)} pricing and availability still need confirmation.`
+      : `${locationMatch.reason}. Confirm this location works before touring.`,
+    tone: locationMatch.matches ? "strong" : "alternative",
   };
 }
 
@@ -1036,6 +1045,7 @@ function RecommendedPropertyCard({
   property,
   recommendedFloorPlans = [],
   lead,
+  locationContext,
   requestedPropertyIds,
   selectedTourPropertyId,
   isHighlighted = false,
@@ -1047,7 +1057,7 @@ function RecommendedPropertyCard({
   const primaryImage = getPropertyPrimaryImage(property);
   const addressLabel = getPropertyAddressLabel(property);
   const pricing = getRecommendationPricing(property, recommendedFloorPlans);
-  const fit = buildRecommendationFit(property, recommendedFloorPlans, lead);
+  const fit = buildRecommendationFit(property, recommendedFloorPlans, lead, locationContext);
   const fitStyles = {
     strong: "border-[#1f6f63] bg-[#edf7f2] text-[#173f3f]",
     alternative: "border-[#d49a24] bg-[#fff9ea] text-[#8a5b0a]",

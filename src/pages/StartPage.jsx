@@ -7,6 +7,7 @@ import { saveLeadEventInBackground } from "../data/supabaseLeadEvents";
 import { isLocalFallbackEnabled } from "../data/supabaseClient";
 import { getAnyPropertyById } from "../data/propertyStorage";
 import { trackGoogleAdsLeadConversion } from "../utils/googleAdsTracking";
+import { getLocationEntryHelperText } from "../utils/locationMatching";
 import {
   getBudgetQualificationMessage,
 } from "../utils/leadQualification";
@@ -297,7 +298,8 @@ export default function StartPage() {
                   label="Preferred Area"
                   value={form.area}
                   onChange={(value) => handleChange("area", value)}
-                  placeholder="Uptown Dallas"
+                  placeholder="East Dallas, Plano, or near Katy"
+                  helperText={getLocationEntryHelperText(form.area)}
                   required
                 />
 

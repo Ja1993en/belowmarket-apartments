@@ -1,3 +1,9 @@
+import {
+  buildLocationSearchContext,
+  getLocationInterpretation,
+  matchPropertyToLocation,
+} from "../utils/locationMatching";
+
 export const DEFAULT_PROPERTY_IMAGE =
   "https://images.unsplash.com/photo-1564013799919-ab600027ffc6?auto=format&fit=crop&w=900&q=80";
 
@@ -14,12 +20,15 @@ export function getPropertySearchSuggestions(properties, query, limit = 6, optio
 
   const suggestions = new Map();
   const trimmedQuery = String(query || "").trim();
+  const locationContext = buildLocationSearchContext(properties, trimmedQuery);
 
   if (trimmedQuery) {
     suggestions.set(`Search:${trimmedQuery.toLowerCase()}`, {
       type: "Search",
       label: trimmedQuery,
-      detail: "Search apartments, specials, and neighborhoods",
+      detail: locationContext.isLocationQuery
+        ? getLocationInterpretation(locationContext)
+        : "Search apartments, specials, and neighborhoods",
       value: trimmedQuery,
       score: -1,
     });
@@ -158,16 +167,21 @@ function getDefaultSearchSuggestions(properties, limit) {
   return suggestions.slice(0, limit);
 }
 
-export function matchesPropertySearch(property, query) {
+export function matchesPropertySearch(property, query, locationContext = null) {
   const normalizedQuery = normalizeSearchValue(query);
   const queryTokens = getSearchTokens(query);
   if (!normalizedQuery && queryTokens.length === 0) return true;
 
-  return doesSearchTextMatchQuery(
+  const matchesSearchText = doesSearchTextMatchQuery(
     normalizeSearchValue(getSearchablePropertyText(property)),
     queryTokens,
     normalizedQuery
   );
+  const matchesInterpretedLocation = locationContext?.isLocationQuery
+    ? matchPropertyToLocation(property, locationContext).matches
+    : false;
+
+  return matchesSearchText || matchesInterpretedLocation;
 }
 
 export function getPropertyAddressLabel(property) {

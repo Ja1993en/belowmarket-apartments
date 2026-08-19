@@ -10,6 +10,11 @@ import { isLocalFallbackEnabled } from "../data/supabaseClient";
 import { isNonRentOnlySpecialText } from "../utils/rentSpecials";
 import { trackGoogleAdsLeadConversion } from "../utils/googleAdsTracking";
 import {
+  buildLocationSearchContext,
+  getLocationEntryHelperText,
+  getLocationInterpretation,
+} from "../utils/locationMatching";
+import {
   getBudgetQualificationMessage,
 } from "../utils/leadQualification";
 import {
@@ -198,12 +203,16 @@ export default function PropertySearchPage() {
   const resultsTopRef = useRef(null);
   const searchFormRef = useRef(null);
   const properties = useMemo(() => getPublicSearchProperties(allProperties), [allProperties]);
+  const locationSearchContext = useMemo(
+    () => buildLocationSearchContext(properties, searchFromUrl),
+    [properties, searchFromUrl]
+  );
   const searchMatchedProperties = useMemo(
     () =>
       properties.filter((property) =>
-        matchesPropertySearch(property, searchFromUrl)
+        matchesPropertySearch(property, searchFromUrl, locationSearchContext)
       ),
-    [properties, searchFromUrl]
+    [locationSearchContext, properties, searchFromUrl]
   );
   const specialMatchedProperties = useMemo(() => {
     if (!selectedSpecialWeeks) return searchMatchedProperties;
@@ -1039,6 +1048,13 @@ export default function PropertySearchPage() {
               />
             )}
           </form>
+
+          {searchFromUrl && locationSearchContext.isLocationQuery && (
+            <div className="mt-2 flex items-start gap-2 rounded-xl bg-[#e7f3ee] px-3 py-2 text-xs font-bold leading-5 text-[#173f3f] ring-1 ring-[#a9cfc2]">
+              <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{getLocationInterpretation(locationSearchContext)}</span>
+            </div>
+          )}
 
           {propertyLoadError && (
             <div className="mt-3 rounded-2xl bg-[#fde8df] p-4 text-sm font-bold text-[#b33818] ring-1 ring-[#f4b39f]">
@@ -2354,7 +2370,8 @@ function RequestInfoModal({ property, searchParams, onClose, onSubmitted }) {
               label="Preferred Area"
               value={form.area}
               onChange={(value) => handleChange("area", value)}
-              placeholder="Uptown Dallas"
+              placeholder="East Dallas, Plano, or near Katy"
+              helperText={getLocationEntryHelperText(form.area)}
               required
             />
             <RequestInfoSelectField
