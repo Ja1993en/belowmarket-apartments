@@ -7,16 +7,26 @@ import {
   Building2,
   CalendarDays,
   CalendarCheck,
+  Check,
+  ChevronRight,
+  Heart,
   MapPin,
+  MessageCircle,
   PiggyBank,
   Sparkles,
+  ThumbsDown,
+  X,
 } from "lucide-react";
 import { getSupabaseLeadByToken } from "../data/supabaseLeadStorage";
 import {
   getSupabaseTourRequestsForLead,
   saveSupabaseTourRequest,
 } from "../data/supabaseTourStorage";
-import { saveLeadEventInBackground } from "../data/supabaseLeadEvents";
+import {
+  getSupabaseLeadEventsForLead,
+  saveLeadEvent,
+  saveLeadEventInBackground,
+} from "../data/supabaseLeadEvents";
 import { isLocalFallbackEnabled } from "../data/supabaseClient";
 import {
   buildLocationSearchContext,
@@ -259,11 +269,16 @@ export default function RenterPropertiesList() {
   const [isLocalFallbackLead, setIsLocalFallbackLead] = useState(false);
   const [existingTourRequests, setExistingTourRequests] = useState([]);
   const [properties, setProperties] = useState([]);
-
-  const [requestedPropertyIds, setRequestedPropertyIds] = useState(
-    existingTourRequests.map((request) => request.propertyId)
-  );
-  const [selectedTourProperty, setSelectedTourProperty] = useState(null);
+  const [renterDecisions, setRenterDecisions] = useState({});
+  const [selectedFloorPlanKeys, setSelectedFloorPlanKeys] = useState([]);
+  const [tourPropertyIds, setTourPropertyIds] = useState([]);
+  const [isTourModalOpen, setIsTourModalOpen] = useState(false);
+  const [feedbackProperty, setFeedbackProperty] = useState(null);
+  const [questionProperty, setQuestionProperty] = useState(null);
+  const [questionDraft, setQuestionDraft] = useState("");
+  const [questionStatus, setQuestionStatus] = useState("");
+  const [isSavingQuestion, setIsSavingQuestion] = useState(false);
+  const [requestedPropertyIds, setRequestedPropertyIds] = useState([]);
   const [tourSuccessMessage, setTourSuccessMessage] = useState(
     existingTourRequests.length > 0
       ? `${existingTourRequests.length} tour request${existingTourRequests.length === 1 ? "" : "s"
@@ -332,10 +347,19 @@ export default function RenterPropertiesList() {
           const supabaseTourRequests = await getSupabaseTourRequestsForLead(
             supabaseLead.id
           );
+          const renterEvents = await getSupabaseLeadEventsForLead(supabaseLead.id, {
+            limit: 250,
+          });
 
           setExistingTourRequests(supabaseTourRequests);
           setRequestedPropertyIds(
             supabaseTourRequests.map((request) => request.propertyId)
+          );
+          hydrateRenterDecisionState(
+            renterEvents,
+            setRenterDecisions,
+            setSelectedFloorPlanKeys,
+            setTourPropertyIds
           );
 
           if (supabaseTourRequests.length > 0) {
@@ -360,6 +384,12 @@ export default function RenterPropertiesList() {
         setExistingTourRequests(localTourRequests);
         setRequestedPropertyIds(
           localTourRequests.map((request) => request.propertyId)
+        );
+        hydrateRenterDecisionState(
+          readLocalRenterEvents(localFallbackLead.id),
+          setRenterDecisions,
+          setSelectedFloorPlanKeys,
+          setTourPropertyIds
         );
       }
 
@@ -409,6 +439,22 @@ export default function RenterPropertiesList() {
     },
     {}
   );
+  const renterFloorPlansByPropertyId = Object.fromEntries(
+    recommendedProperties.map((property) => [
+      property.id,
+      getRenterMatchingFloorPlans(
+        property,
+        recommendedFloorPlansByPropertyId[property.id] || [],
+        lead
+      ),
+    ])
+  );
+  const interestedPropertyIds = Object.entries(renterDecisions)
+    .filter(([, decision]) => decision?.status === "interested")
+    .map(([propertyId]) => propertyId);
+  const shortlistPropertyIds = [
+    ...new Set([...interestedPropertyIds, ...tourPropertyIds]),
+  ];
 
   useEffect(() => {
     let isMounted = true;
@@ -452,24 +498,126 @@ export default function RenterPropertiesList() {
     };
   }, [recommendedProperties]);
 
-  const openTourForm = (property) => {
-    setSelectedTourProperty(property);
-    setTourSuccessMessage("");
-    setTourForm({
-      preferredDate: "",
-      preferredTime: "",
-      message: "",
+  const recordRenterEvent = async ({
+    eventType,
+    property = null,
+    metadata = {},
+    waitForSave = false,
+  }) => {
+    const event = {
+      id: `${eventType}-${property?.id || "lead"}-${Date.now()}`,
+      leadId: lead.id,
+      eventType,
+      propertyId: property?.id || null,
+      propertyName: property?.name || null,
+      metadata: { ...metadata, token },
+      createdAt: new Date().toISOString(),
+    };
+
+    if (isLocalFallbackLead) {
+      saveLocalRenterEvent(event);
+    } else if (waitForSave) {
+      await saveLeadEvent(event);
+    } else {
+      saveLeadEventInBackground(event);
+    }
+  };
+
+  const setPropertyDecision = (property, status, reason = "") => {
+    setRenterDecisions((current) => ({
+      ...current,
+      [property.id]: { status, reason },
+    }));
+
+    setTourPropertyIds((current) => {
+      if (status === "interested") return [...new Set([...current, property.id])];
+      return current.filter((propertyId) => propertyId !== property.id);
     });
 
-    setTimeout(() => {
-      document
-        .getElementById("tour-request-form")
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 0);
+    recordRenterEvent({
+      eventType: "renter_property_feedback",
+      property,
+      metadata: { status, reason },
+    });
+    setFeedbackProperty(null);
+  };
+
+  const toggleFloorPlanSelection = (property, floorPlanItem) => {
+    const floorPlanKey = getFloorPlanSelectionKey(floorPlanItem);
+    const isSelected = selectedFloorPlanKeys.includes(floorPlanKey);
+
+    setSelectedFloorPlanKeys((current) =>
+      isSelected
+        ? current.filter((key) => key !== floorPlanKey)
+        : [...new Set([...current, floorPlanKey])]
+    );
+
+    if (!isSelected) {
+      setRenterDecisions((current) => ({
+        ...current,
+        [property.id]: { status: "interested", reason: "" },
+      }));
+      setTourPropertyIds((current) => [...new Set([...current, property.id])]);
+    }
+
+    recordRenterEvent({
+      eventType: "renter_floor_plan_selection",
+      property,
+      metadata: {
+        floorPlanId: floorPlanItem.floorPlanId,
+        floorPlanName: floorPlanItem.floorPlanName,
+        selected: !isSelected,
+      },
+    });
+  };
+
+  const openTourForm = (property = null) => {
+    if (property) {
+      if (renterDecisions[property.id]?.status !== "interested") {
+        setPropertyDecision(property, "interested");
+      }
+      setTourPropertyIds((current) => [...new Set([...current, property.id])]);
+    }
+    setTourSuccessMessage("");
+    setTourError("");
+    setIsTourModalOpen(true);
+  };
+
+  const submitQuestion = async () => {
+    const question = questionDraft.trim();
+    if (!questionProperty || !question) {
+      setQuestionStatus("Enter your question first.");
+      return;
+    }
+
+    try {
+      setIsSavingQuestion(true);
+      setQuestionStatus("");
+      await recordRenterEvent({
+        eventType: "renter_question_submitted",
+        property: questionProperty,
+        metadata: { question },
+        waitForSave: true,
+      });
+      setQuestionStatus("Question sent to your apartment locator.");
+      setQuestionDraft("");
+    } catch (error) {
+      console.error(error);
+      setQuestionStatus("Your question could not be sent. Please try again.");
+    } finally {
+      setIsSavingQuestion(false);
+    }
   };
 
   const submitTourRequest = async () => {
-    if (!selectedTourProperty) return;
+    const selectedProperties = recommendedProperties.filter((property) =>
+      tourPropertyIds.includes(property.id) &&
+      !requestedPropertyIds.includes(property.id)
+    );
+    if (selectedProperties.length === 0) {
+      setTourError("Select at least one property to tour.");
+      return;
+    }
 
     if (
       !tourForm.preferredDate &&
@@ -482,49 +630,63 @@ export default function RenterPropertiesList() {
 
     setTourError("");
 
-    const tourRequest = {
-      id: `${lead.id}-${selectedTourProperty.id}-${Date.now()}`,
-      leadId: lead.id,
-      leadName: lead.name,
-      propertyId: selectedTourProperty.id,
-      propertyName: selectedTourProperty.name,
-      preferredDate: tourForm.preferredDate,
-      preferredTime: tourForm.preferredTime,
-      message: tourForm.message,
-      status: "New",
-      eventType: "tour_request",
-      createdAt: new Date().toISOString(),
-    };
-
     try {
       setIsSubmittingTour(true);
+      const createdAt = new Date().toISOString();
+      const requests = selectedProperties.map((property, index) => {
+        const floorPlans = renterFloorPlansByPropertyId[property.id] || [];
+        const selectedFloorPlans = floorPlans.filter((item) =>
+          selectedFloorPlanKeys.includes(getFloorPlanSelectionKey(item))
+        );
+        const selectedPlanNames = selectedFloorPlans
+          .map((item) => item.floorPlanName)
+          .filter(Boolean);
+        const floorPlanNote = selectedPlanNames.length
+          ? `Selected floor plans: ${selectedPlanNames.join(", ")}.`
+          : "";
+        const renterNote = tourForm.message.trim();
 
-      if (isLocalFallbackLead) {
-        saveTourRequest(tourRequest);
-      } else {
-        await saveSupabaseTourRequest(tourRequest);
-        saveLeadEventInBackground({
+        return {
+          id: `${lead.id}-${property.id}-${Date.now()}-${index}`,
           leadId: lead.id,
-          eventType: "tour_requested",
-          propertyId: selectedTourProperty.id,
-          propertyName: selectedTourProperty.name,
-          metadata: {
-            preferredDate: tourForm.preferredDate,
-            preferredTime: tourForm.preferredTime,
-            hasMessage: Boolean(tourForm.message.trim()),
-            token,
-          },
-        });
+          leadName: lead.name,
+          propertyId: property.id,
+          propertyName: property.name,
+          preferredDate: tourForm.preferredDate,
+          preferredTime: tourForm.preferredTime,
+          message: [floorPlanNote, renterNote].filter(Boolean).join(" "),
+          status: "New",
+          eventType: "tour_request",
+          createdAt,
+        };
+      });
+
+      for (const request of requests) {
+        if (isLocalFallbackLead) saveTourRequest(request);
+        else await saveSupabaseTourRequest(request);
       }
 
-      setExistingTourRequests([tourRequest, ...existingTourRequests]);
+      recordRenterEvent({
+        eventType: "tour_requested",
+        metadata: {
+          preferredDate: tourForm.preferredDate,
+          preferredTime: tourForm.preferredTime,
+          propertyIds: selectedProperties.map((property) => property.id),
+          propertyNames: selectedProperties.map((property) => property.name),
+          selectedFloorPlanCount: selectedFloorPlanKeys.length,
+          hasMessage: Boolean(tourForm.message.trim()),
+        },
+      });
 
+      setExistingTourRequests([...requests, ...existingTourRequests]);
       setRequestedPropertyIds((currentIds) => [
-        ...new Set([...currentIds, selectedTourProperty.id]),
+        ...new Set([...currentIds, ...selectedProperties.map((property) => property.id)]),
       ]);
 
-      setTourSuccessMessage(`Tour request sent for ${selectedTourProperty.name}.`);
-      setSelectedTourProperty(null);
+      setTourSuccessMessage(
+        `Tour request sent for ${selectedProperties.length} ${selectedProperties.length === 1 ? "property" : "properties"}.`
+      );
+      setIsTourModalOpen(false);
       setTourForm({
         preferredDate: "",
         preferredTime: "",
@@ -615,6 +777,12 @@ export default function RenterPropertiesList() {
           </div>
         </section>
 
+        <RecommendationProgress
+          interestedCount={interestedPropertyIds.length}
+          floorPlanCount={selectedFloorPlanKeys.length}
+          tourCount={requestedPropertyIds.length}
+        />
+
         <section className="mt-6 sm:mt-8">
           <div className="flex items-end justify-between gap-3">
             <div>
@@ -654,12 +822,24 @@ export default function RenterPropertiesList() {
                       key={property.id}
                       property={property}
                       recommendedFloorPlans={recommendedFloorPlansByPropertyId[property.id] || []}
+                      availableFloorPlans={renterFloorPlansByPropertyId[property.id] || []}
                       lead={lead}
                       locationContext={preferredLocationContext}
+                      decision={renterDecisions[property.id]}
+                      selectedFloorPlanKeys={selectedFloorPlanKeys}
                       requestedPropertyIds={requestedPropertyIds}
-                      selectedTourPropertyId={selectedTourProperty?.id}
                       isHighlighted={hoveredPropertyId === property.id}
                       onHover={setHoveredPropertyId}
+                      onDecision={setPropertyDecision}
+                      onOpenDecline={(selectedProperty) =>
+                        setFeedbackProperty(selectedProperty)
+                      }
+                      onFloorPlanToggle={toggleFloorPlanSelection}
+                      onAskQuestion={(selectedProperty) => {
+                        setQuestionProperty(selectedProperty);
+                        setQuestionDraft("");
+                        setQuestionStatus("");
+                      }}
                       onRequestTour={openTourForm}
                     />
                   ))}
@@ -688,113 +868,13 @@ export default function RenterPropertiesList() {
             </div>
           )}
         </section>
-
-
-        {selectedTourProperty && (
-          <section
-            id="tour-request-form"
-            className="mt-8 rounded-3xl border border-[#d7e6df] bg-white p-6 shadow-sm"
-          >
-            <p className="text-sm font-bold uppercase tracking-wide text-[#1f6f63]">
-              Request Tour
-            </p>
-
-            <h2 className="mt-2 text-2xl font-black text-[#102426]">
-              {selectedTourProperty.name}
-            </h2>
-
-            <p className="mt-1 text-sm font-semibold text-[#526260]">
-              Add your preferred tour time and any notes for your locator.
-            </p>
-
-            <div className="mt-5 grid gap-4 md:grid-cols-2">
-              <label className="text-sm font-bold text-[#173f3f]">
-                Preferred date
-                <input
-                  type="date"
-                  value={tourForm.preferredDate}
-                  onChange={(event) => {
-                    setTourError("");
-                    setTourForm({
-                      ...tourForm,
-                      preferredDate: event.target.value,
-                    });
-                  }}
-                  className="mt-2 w-full rounded-2xl border border-[#d7e6df] px-4 py-3 font-semibold outline-none focus:border-[#2d7dd2]"
-                />
-              </label>
-
-              <label className="text-sm font-bold text-[#173f3f]">
-                Preferred time
-                <select
-                  value={tourForm.preferredTime}
-                  onChange={(event) => {
-                    setTourError("");
-                    setTourForm({
-                      ...tourForm,
-                      preferredTime: event.target.value,
-                    });
-                  }}
-                  className="mt-2 w-full rounded-2xl border border-[#d7e6df] bg-white px-4 py-3 font-semibold outline-none focus:border-[#2d7dd2]"
-                >
-                  <option value="">Select a time</option>
-                  <option>Morning</option>
-                  <option>Afternoon</option>
-                  <option>Evening</option>
-                </select>
-              </label>
-            </div>
-
-            <label className="mt-4 block text-sm font-bold text-[#173f3f]">
-              Notes for your locator
-              <textarea
-                value={tourForm.message}
-                onChange={(event) =>
-                  setTourForm({
-                    ...tourForm,
-                    message: event.target.value,
-                  })
-                }
-                rows={4}
-                placeholder="Example: Saturday morning works best for me."
-                className="mt-2 w-full resize-none rounded-2xl border border-[#d7e6df] px-4 py-3 font-semibold outline-none focus:border-[#2d7dd2]"
-              />
-            </label>
-
-            {tourError && (
-              <p className="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold text-red-700">
-                {tourError}
-              </p>
-            )}
-
-
-            <div className="mt-5 flex flex-col gap-3 sm:flex-row">
-              <button
-                type="button"
-                onClick={submitTourRequest}
-                disabled={isSubmittingTour}
-                className="rounded-2xl bg-[#173f3f] px-5 py-3 text-sm font-bold text-white hover:bg-[#102426] disabled:cursor-not-allowed disabled:bg-[#b8d9d0]"
-              >
-                {isSubmittingTour ? "Submitting..." : "Submit Tour Request"}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSelectedTourProperty(null)}
-                className="rounded-2xl bg-[#e7f3ee] px-5 py-3 text-sm font-bold text-[#173f3f] hover:bg-[#d7e6df]"
-              >
-                Cancel
-              </button>
-            </div>
-          </section>
-        )}
         {tourSuccessMessage && (
           <div className="mt-6 rounded-2xl border border-[#d7e6df] bg-[#e7f3ee] px-5 py-4 text-sm font-bold text-[#1f6f63]">
             {tourSuccessMessage}
           </div>
         )}
 
-        <section className="mt-6 rounded-2xl border border-[#d7e6df] bg-white p-5 shadow-sm sm:mt-8 sm:rounded-3xl sm:p-6">
+        <section className="mb-24 mt-6 rounded-2xl border border-[#d7e6df] bg-white p-5 shadow-sm sm:mt-8 sm:rounded-3xl sm:p-6">
           <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
             <div>
               <h2 className="text-2xl font-black text-[#102426]">
@@ -802,7 +882,7 @@ export default function RenterPropertiesList() {
               </h2>
 
               <p className="mt-1 text-[#526260]">
-                Reply to your locator with the properties you like best.
+                Mark the apartments you like, choose floor plans, or ask a question here.
               </p>
             </div>
 
@@ -815,6 +895,65 @@ export default function RenterPropertiesList() {
           </div>
         </section>
       </div>
+
+      {shortlistPropertyIds.length > 0 && (
+        <RenterShortlistBar
+          propertyCount={shortlistPropertyIds.length}
+          floorPlanCount={selectedFloorPlanKeys.length}
+          onReview={() => setIsTourModalOpen(true)}
+        />
+      )}
+
+      {feedbackProperty && (
+        <DecisionReasonModal
+          property={feedbackProperty}
+          onClose={() => setFeedbackProperty(null)}
+          onSubmit={(reason) =>
+            setPropertyDecision(feedbackProperty, "not_for_me", reason)
+          }
+        />
+      )}
+
+      {questionProperty && (
+        <QuestionModal
+          property={questionProperty}
+          value={questionDraft}
+          status={questionStatus}
+          isSubmitting={isSavingQuestion}
+          onChange={(value) => {
+            setQuestionDraft(value);
+            setQuestionStatus("");
+          }}
+          onClose={() => setQuestionProperty(null)}
+          onSubmit={submitQuestion}
+        />
+      )}
+
+      {isTourModalOpen && (
+        <TourRequestModal
+          properties={recommendedProperties}
+          selectedPropertyIds={tourPropertyIds}
+          requestedPropertyIds={requestedPropertyIds}
+          selectedFloorPlanKeys={selectedFloorPlanKeys}
+          floorPlansByPropertyId={renterFloorPlansByPropertyId}
+          form={tourForm}
+          error={tourError}
+          isSubmitting={isSubmittingTour}
+          onToggleProperty={(propertyId) =>
+            setTourPropertyIds((current) =>
+              current.includes(propertyId)
+                ? current.filter((id) => id !== propertyId)
+                : [...current, propertyId]
+            )
+          }
+          onChange={(updates) => {
+            setTourError("");
+            setTourForm((current) => ({ ...current, ...updates }));
+          }}
+          onClose={() => setIsTourModalOpen(false)}
+          onSubmit={submitTourRequest}
+        />
+      )}
     </main>
   );
 }
@@ -888,6 +1027,41 @@ function formatFloorPlanMeta(floorPlanItem) {
   ]
     .filter(Boolean)
     .join(" • ");
+}
+
+function getRenterMatchingFloorPlans(property, recommendedFloorPlans, lead) {
+  if (recommendedFloorPlans.length > 0) return recommendedFloorPlans;
+
+  const targetBeds = getBedroomNumber(lead?.bedrooms);
+  const budget = parseFirstCurrencyAmount(lead?.budget);
+  const normalizedPlans = (property?.floorPlans || [])
+    .filter((plan) => plan && typeof plan === "object")
+    .map((plan, index) => ({
+      propertyId: property.id,
+      floorPlanId: String(plan.id || plan.floorPlanId || plan.name || `plan-${index}`),
+      floorPlanName: plan.name || plan.floorPlanName || `Floor Plan ${index + 1}`,
+      beds: plan.bedrooms ?? plan.beds ?? "",
+      baths: plan.bathrooms ?? plan.baths ?? "",
+      sqft: plan.squareFeet ?? plan.sqft ?? "",
+      rent: plan.startingRent || plan.rent || "",
+      effectiveRent: plan.effectiveRent || "",
+      available: plan.availability || plan.available || "",
+      status: plan.status || "available",
+      image: plan.image || "",
+      photos: plan.photos || [],
+    }))
+    .filter((plan) => !/unavailable/i.test(String(plan.status || "")));
+  const bedroomMatches = normalizedPlans.filter(
+    (plan) => targetBeds === null || getBedroomNumber(plan.beds) === targetBeds
+  );
+  const plansToPrice = bedroomMatches.length > 0 ? bedroomMatches : normalizedPlans;
+  const budgetMatches = plansToPrice.filter((plan) => {
+    if (!budget) return true;
+    const planPrice = parseFirstCurrencyAmount(plan.effectiveRent || plan.rent);
+    return !planPrice || planPrice <= budget;
+  });
+
+  return (budgetMatches.length > 0 ? budgetMatches : plansToPrice).slice(0, 6);
 }
 
 function parseFirstCurrencyAmount(value) {
@@ -1044,16 +1218,23 @@ function buildRecommendationFit(property, recommendedFloorPlans, lead, locationC
 function RecommendedPropertyCard({
   property,
   recommendedFloorPlans = [],
+  availableFloorPlans = [],
   lead,
   locationContext,
+  decision,
+  selectedFloorPlanKeys,
   requestedPropertyIds,
-  selectedTourPropertyId,
   isHighlighted = false,
   onHover,
+  onDecision,
+  onOpenDecline,
+  onFloorPlanToggle,
+  onAskQuestion,
   onRequestTour,
 }) {
   const isTourRequested = requestedPropertyIds.includes(property.id);
-  const isTourSelected = selectedTourPropertyId === property.id;
+  const isInterested = decision?.status === "interested";
+  const isDeclined = decision?.status === "not_for_me";
   const primaryImage = getPropertyPrimaryImage(property);
   const addressLabel = getPropertyAddressLabel(property);
   const pricing = getRecommendationPricing(property, recommendedFloorPlans);
@@ -1152,28 +1333,37 @@ function RecommendedPropertyCard({
             </div>
           )}
 
-          {recommendedFloorPlans.length > 0 && (
+          {availableFloorPlans.length > 0 && (
             <div className="mt-4 rounded-2xl bg-[#f5f8f1] p-3 ring-1 ring-[#d7e6df]">
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-black text-[#1f6f63]">
-                    Locator floor plan picks
+                    Floor plans that match your search
                   </p>
                   <p className="mt-0.5 text-xs font-semibold text-[#526260]">
-                    Specific layouts highlighted for this recommendation.
+                    Select the exact layouts you want your locator to verify.
                   </p>
                 </div>
 
                 <span className="rounded-full bg-white px-2.5 py-1 text-[10px] font-black text-[#526260] ring-1 ring-[#d7e6df]">
-                  {recommendedFloorPlans.length} {recommendedFloorPlans.length === 1 ? "plan" : "plans"}
+                  {availableFloorPlans.length} {availableFloorPlans.length === 1 ? "plan" : "plans"}
                 </span>
               </div>
 
               <div className="mt-3 grid gap-2 lg:grid-cols-2">
-                {recommendedFloorPlans.slice(0, 4).map((floorPlanItem) => (
-                  <div
+                {availableFloorPlans.slice(0, 4).map((floorPlanItem) => (
+                  <button
+                    type="button"
                     key={`${floorPlanItem.propertyId}-${floorPlanItem.floorPlanId}`}
-                    className="min-w-0 rounded-xl bg-white p-2.5 shadow-sm ring-1 ring-[#d7e6df]"
+                    onClick={() => onFloorPlanToggle(property, floorPlanItem)}
+                    aria-pressed={selectedFloorPlanKeys.includes(
+                      getFloorPlanSelectionKey(floorPlanItem)
+                    )}
+                    className={`min-w-0 rounded-xl p-2.5 text-left shadow-sm ring-1 transition ${
+                      selectedFloorPlanKeys.includes(getFloorPlanSelectionKey(floorPlanItem))
+                        ? "bg-[#e7f3ee] ring-2 ring-[#1f6f63]"
+                        : "bg-white ring-[#d7e6df] hover:ring-[#a9cfc2]"
+                    }`}
                   >
                     <div className="flex min-w-0 gap-3">
                       <img
@@ -1185,9 +1375,20 @@ function RecommendedPropertyCard({
                       />
 
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-black text-[#102426]">
-                          {floorPlanItem.floorPlanName}
-                        </p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="min-w-0 flex-1 truncate text-sm font-black text-[#102426]">
+                            {floorPlanItem.floorPlanName}
+                          </p>
+                          <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+                            selectedFloorPlanKeys.includes(getFloorPlanSelectionKey(floorPlanItem))
+                              ? "bg-[#1f6f63] text-white"
+                              : "bg-[#f5f8f1] text-[#78908a] ring-1 ring-[#d7e6df]"
+                          }`}>
+                            {selectedFloorPlanKeys.includes(getFloorPlanSelectionKey(floorPlanItem)) && (
+                              <Check className="h-3 w-3" />
+                            )}
+                          </span>
+                        </div>
                         <p className="mt-0.5 line-clamp-1 text-xs font-semibold text-[#526260]">
                           {formatFloorPlanMeta(floorPlanItem)}
                         </p>
@@ -1196,11 +1397,82 @@ function RecommendedPropertyCard({
                         </p>
                       </div>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
           )}
+
+          {availableFloorPlans.length === 0 && (
+            <div className="mt-4 flex items-center justify-between gap-3 rounded-xl bg-[#fff8e6] px-3 py-2.5 ring-1 ring-[#f2d08a]">
+              <div className="min-w-0">
+                <p className="text-xs font-black text-[#102426]">
+                  Choose an exact floor plan
+                </p>
+                <p className="mt-0.5 truncate text-[11px] font-semibold text-[#8a5b0a]">
+                  Compare the layouts that fit your bedrooms and budget.
+                </p>
+              </div>
+              <Link
+                to={`/properties/${property.id}?section=floor-plans#floor-plans`}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#173f3f] px-2.5 py-2 text-[11px] font-black !text-white hover:bg-[#102426]"
+              >
+                View plans
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          )}
+
+          <div className="mt-4 rounded-2xl bg-[#f8fbf8] p-3 ring-1 ring-[#d7e6df]">
+            <p className="text-[10px] font-black uppercase tracking-[0.12em] text-[#526260]">
+              What do you think?
+            </p>
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onDecision(property, isInterested ? "undecided" : "interested")
+                }
+                className={`inline-flex min-w-0 items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-[11px] font-black transition sm:text-xs ${
+                  isInterested
+                    ? "bg-[#173f3f] !text-white"
+                    : "bg-white text-[#173f3f] ring-1 ring-[#a9cfc2] hover:bg-[#e7f3ee]"
+                }`}
+              >
+                <Heart className={`h-3.5 w-3.5 ${isInterested ? "fill-current" : ""}`} />
+                Interested
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  isDeclined
+                    ? onDecision(property, "undecided")
+                    : onOpenDecline(property)
+                }
+                className={`inline-flex min-w-0 items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-[11px] font-black transition sm:text-xs ${
+                  isDeclined
+                    ? "bg-[#fff0ea] text-[#b42318] ring-1 ring-[#f4b6aa]"
+                    : "bg-white text-[#526260] ring-1 ring-[#d7e6df] hover:bg-[#fff0ea]"
+                }`}
+              >
+                <ThumbsDown className="h-3.5 w-3.5" />
+                Not for me
+              </button>
+              <button
+                type="button"
+                onClick={() => onAskQuestion(property)}
+                className="inline-flex min-w-0 items-center justify-center gap-1.5 rounded-xl bg-white px-2 py-2 text-[11px] font-black text-[#173f3f] ring-1 ring-[#d7e6df] transition hover:bg-[#e7f3ee] sm:text-xs"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                Ask
+              </button>
+            </div>
+            {isDeclined && decision?.reason && (
+              <p className="mt-2 truncate text-xs font-bold text-[#b42318]">
+                Not a fit: {decision.reason}
+              </p>
+            )}
+          </div>
 
           <div className="mt-auto grid grid-cols-2 gap-2 pt-4">
             <Link
@@ -1218,22 +1490,339 @@ function RecommendedPropertyCard({
               className={`inline-flex min-w-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-black transition sm:px-4 sm:py-3 sm:text-sm ${
                 isTourRequested
                   ? "bg-[#d8efe6] text-[#1f6f63]"
-                  : isTourSelected
-                    ? "bg-[#173f3f] !text-white"
-                    : "bg-[#f2b84b] text-[#102426] shadow-sm hover:bg-[#dca33c]"
+                  : "bg-[#f2b84b] text-[#102426] shadow-sm hover:bg-[#dca33c]"
               }`}
             >
               <CalendarCheck className="h-4 w-4 shrink-0" />
               {isTourRequested
                 ? "Tour Requested"
-                : isTourSelected
-                  ? "Selected"
-                  : "Request Tour"}
+                : "Request Tour"}
             </button>
           </div>
         </div>
       </div>
     </article>
+  );
+}
+
+function RecommendationProgress({ interestedCount, floorPlanCount, tourCount }) {
+  const steps = [
+    {
+      label: "Review options",
+      detail: interestedCount > 0 ? `${interestedCount} interested` : "Tell us what fits",
+      complete: interestedCount > 0,
+    },
+    {
+      label: "Select floor plans",
+      detail: floorPlanCount > 0 ? `${floorPlanCount} selected` : "Choose exact layouts",
+      complete: floorPlanCount > 0,
+    },
+    {
+      label: "Request tours",
+      detail: tourCount > 0 ? `${tourCount} requested` : "Tour your favorites",
+      complete: tourCount > 0,
+    },
+  ];
+
+  return (
+    <nav
+      aria-label="Recommendation progress"
+      className="sticky top-0 z-30 mt-3 grid grid-cols-3 overflow-hidden rounded-xl border border-[#d7e6df] bg-white/95 shadow-sm backdrop-blur sm:mt-4"
+    >
+      {steps.map((step, index) => (
+        <div
+          key={step.label}
+          className={`min-w-0 px-2.5 py-2.5 sm:px-4 ${index > 0 ? "border-l border-[#d7e6df]" : ""}`}
+        >
+          <div className="flex min-w-0 flex-col items-center gap-1 sm:flex-row sm:gap-1.5">
+            <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-black ${
+              step.complete
+                ? "bg-[#1f6f63] text-white"
+                : "bg-[#f5f8f1] text-[#526260] ring-1 ring-[#d7e6df]"
+            }`}>
+              {step.complete ? <Check className="h-3 w-3" /> : index + 1}
+            </span>
+            <span className="min-w-0 whitespace-nowrap text-center text-[9px] font-black text-[#102426] sm:truncate sm:text-left sm:text-xs">
+              {step.label}
+            </span>
+          </div>
+          <p className="mt-1 hidden truncate pl-6 text-[11px] font-semibold text-[#78908a] sm:block">
+            {step.detail}
+          </p>
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+function RenterShortlistBar({ propertyCount, floorPlanCount, onReview }) {
+  return (
+    <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#d7e6df] bg-white/95 px-3 py-2.5 shadow-[0_-12px_30px_rgba(16,36,38,0.14)] backdrop-blur">
+      <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-black text-[#102426]">
+            Your shortlist is ready
+          </p>
+          <p className="mt-0.5 truncate text-[11px] font-bold text-[#526260] sm:text-xs">
+            {propertyCount} {propertyCount === 1 ? "property" : "properties"}
+            {floorPlanCount > 0 ? ` · ${floorPlanCount} floor ${floorPlanCount === 1 ? "plan" : "plans"}` : ""}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onReview}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#f2b84b] px-3 py-2.5 text-xs font-black text-[#102426] hover:bg-[#dca33c] sm:px-4 sm:text-sm"
+        >
+          Review & request tours
+          <ChevronRight className="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ModalShell({ title, description, onClose, children }) {
+  return (
+    <div className="fixed inset-0 z-[80] flex items-end justify-center bg-[#102426]/65 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl bg-white shadow-2xl sm:max-w-xl sm:rounded-3xl"
+      >
+        <header className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-[#d7e6df] bg-white px-4 py-3.5 sm:px-5">
+          <div className="min-w-0">
+            <h2 className="text-lg font-black text-[#102426] sm:text-xl">{title}</h2>
+            {description && (
+              <p className="mt-0.5 text-xs font-semibold leading-5 text-[#526260]">
+                {description}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#f5f8f1] text-[#173f3f] ring-1 ring-[#d7e6df] hover:bg-[#e7f3ee]"
+            aria-label="Close"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </header>
+        {children}
+      </section>
+    </div>
+  );
+}
+
+function DecisionReasonModal({ property, onClose, onSubmit }) {
+  const reasons = [
+    "Too expensive",
+    "Wrong location",
+    "Too small",
+    "I don't like the property",
+    "Move-in timing doesn't work",
+    "Other",
+  ];
+
+  return (
+    <ModalShell
+      title={`Why isn't ${property.name} a fit?`}
+      description="This helps your apartment locator improve the next options."
+      onClose={onClose}
+    >
+      <div className="grid gap-2 p-4 sm:p-5">
+        {reasons.map((reason) => (
+          <button
+            key={reason}
+            type="button"
+            onClick={() => onSubmit(reason)}
+            className="flex items-center justify-between rounded-xl bg-[#f5f8f1] px-4 py-3 text-left text-sm font-black text-[#102426] ring-1 ring-[#d7e6df] hover:bg-[#fff0ea] hover:ring-[#f4b6aa]"
+          >
+            {reason}
+            <ChevronRight className="h-4 w-4 text-[#78908a]" />
+          </button>
+        ))}
+      </div>
+    </ModalShell>
+  );
+}
+
+function QuestionModal({
+  property,
+  value,
+  status,
+  isSubmitting,
+  onChange,
+  onClose,
+  onSubmit,
+}) {
+  return (
+    <ModalShell
+      title="Ask your apartment locator"
+      description={`Your question will be attached to ${property.name}.`}
+      onClose={onClose}
+    >
+      <div className="p-4 sm:p-5">
+        <label className="text-sm font-black text-[#173f3f]">
+          What would you like to know?
+          <textarea
+            autoFocus
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            rows={5}
+            placeholder="Example: Is the A3 available for my move-in date, and does it include parking?"
+            className="mt-2 w-full resize-none rounded-xl border border-[#d7e6df] bg-[#fbfdfb] px-4 py-3 text-sm font-semibold text-[#102426] outline-none focus:border-[#2d7dd2]"
+          />
+        </label>
+        {status && (
+          <p className={`mt-3 rounded-xl px-3 py-2 text-xs font-bold ${
+            status.startsWith("Question sent")
+              ? "bg-[#e7f3ee] text-[#1f6f63]"
+              : "bg-[#fff0ea] text-[#b42318]"
+          }`}>
+            {status}
+          </p>
+        )}
+        <button
+          type="button"
+          onClick={onSubmit}
+          disabled={isSubmitting || status.startsWith("Question sent")}
+          className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#173f3f] px-4 py-3 text-sm font-black !text-white hover:bg-[#102426] disabled:cursor-not-allowed disabled:bg-[#a9cfc2]"
+        >
+          <MessageCircle className="h-4 w-4" />
+          {status.startsWith("Question sent") ? "Question sent" : "Send question"}
+        </button>
+      </div>
+    </ModalShell>
+  );
+}
+
+function TourRequestModal({
+  properties,
+  selectedPropertyIds,
+  requestedPropertyIds,
+  selectedFloorPlanKeys,
+  floorPlansByPropertyId,
+  form,
+  error,
+  isSubmitting,
+  onToggleProperty,
+  onChange,
+  onClose,
+  onSubmit,
+}) {
+  const selectableProperties = properties.filter(
+    (property) => !requestedPropertyIds.includes(property.id)
+  );
+
+  return (
+    <ModalShell
+      title="Review your shortlist"
+      description="Choose the apartments to tour, then send one request to your locator."
+      onClose={onClose}
+    >
+      <div className="p-4 sm:p-5">
+        <div className="grid gap-2">
+          {selectableProperties.map((property) => {
+            const selected = selectedPropertyIds.includes(property.id);
+            const selectedPlans = (floorPlansByPropertyId[property.id] || []).filter((item) =>
+              selectedFloorPlanKeys.includes(getFloorPlanSelectionKey(item))
+            );
+
+            return (
+              <button
+                key={property.id}
+                type="button"
+                onClick={() => onToggleProperty(property.id)}
+                className={`flex items-center gap-3 rounded-xl p-2.5 text-left ring-1 transition ${
+                  selected
+                    ? "bg-[#e7f3ee] ring-2 ring-[#1f6f63]"
+                    : "bg-[#f5f8f1] ring-[#d7e6df]"
+                }`}
+              >
+                <img
+                  src={getPropertyPrimaryImage(property)}
+                  alt=""
+                  className="h-12 w-12 shrink-0 rounded-lg object-cover"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-black text-[#102426]">
+                    {property.name}
+                  </span>
+                  <span className="mt-0.5 block truncate text-xs font-semibold text-[#526260]">
+                    {selectedPlans.length > 0
+                      ? `${selectedPlans.length} selected floor ${selectedPlans.length === 1 ? "plan" : "plans"}`
+                      : "Property selected · floor plan optional"}
+                  </span>
+                </span>
+                <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${
+                  selected
+                    ? "bg-[#1f6f63] text-white"
+                    : "bg-white text-transparent ring-1 ring-[#b8d9d0]"
+                }`}>
+                  <Check className="h-3.5 w-3.5" />
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <label className="text-xs font-black text-[#173f3f]">
+            Preferred date
+            <input
+              type="date"
+              value={form.preferredDate}
+              onChange={(event) => onChange({ preferredDate: event.target.value })}
+              className="mt-1.5 w-full rounded-xl border border-[#d7e6df] px-3 py-2.5 text-sm font-semibold text-[#102426] outline-none focus:border-[#2d7dd2]"
+            />
+          </label>
+          <label className="text-xs font-black text-[#173f3f]">
+            Preferred time
+            <select
+              value={form.preferredTime}
+              onChange={(event) => onChange({ preferredTime: event.target.value })}
+              className="mt-1.5 w-full rounded-xl border border-[#d7e6df] bg-white px-3 py-2.5 text-sm font-semibold text-[#102426] outline-none focus:border-[#2d7dd2]"
+            >
+              <option value="">Select time</option>
+              <option>Morning</option>
+              <option>Afternoon</option>
+              <option>Evening</option>
+            </select>
+          </label>
+        </div>
+
+        <label className="mt-3 block text-xs font-black text-[#173f3f]">
+          Notes for your locator
+          <textarea
+            value={form.message}
+            onChange={(event) => onChange({ message: event.target.value })}
+            rows={3}
+            placeholder="Example: Saturday morning works best."
+            className="mt-1.5 w-full resize-none rounded-xl border border-[#d7e6df] px-3 py-2.5 text-sm font-semibold text-[#102426] outline-none focus:border-[#2d7dd2]"
+          />
+        </label>
+
+        {error && (
+          <p className="mt-3 rounded-xl bg-[#fff0ea] px-3 py-2 text-xs font-bold text-[#b42318]">
+            {error}
+          </p>
+        )}
+
+        <button
+          type="button"
+          onClick={onSubmit}
+          disabled={isSubmitting}
+          className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#f2b84b] px-4 py-3 text-sm font-black text-[#102426] hover:bg-[#dca33c] disabled:cursor-not-allowed disabled:bg-[#d7e6df]"
+        >
+          <CalendarCheck className="h-4 w-4" />
+          {isSubmitting ? "Sending request..." : "Send tour request"}
+        </button>
+        <p className="mt-2 text-center text-[11px] font-semibold leading-4 text-[#78908a]">
+          Requested times are not confirmed until your locator or the property responds.
+        </p>
+      </div>
+    </ModalShell>
   );
 }
 
@@ -1982,4 +2571,83 @@ function escapeMapText(value) {
 
 function escapeMapAttribute(value) {
   return escapeMapText(value).replace(/'/g, "&#39;");
+}
+
+function getFloorPlanSelectionKey(floorPlanItem) {
+  return `${floorPlanItem?.propertyId || "property"}:${
+    floorPlanItem?.floorPlanId || floorPlanItem?.floorPlanName || "floor-plan"
+  }`;
+}
+
+function hydrateRenterDecisionState(
+  events,
+  setRenterDecisions,
+  setSelectedFloorPlanKeys,
+  setTourPropertyIds
+) {
+  const decisions = {};
+  const floorPlanSelections = new Map();
+
+  (events || []).forEach((event) => {
+    if (
+      event.eventType === "renter_property_feedback" &&
+      event.propertyId &&
+      !decisions[event.propertyId]
+    ) {
+      decisions[event.propertyId] = {
+        status: event.metadata?.status || "undecided",
+        reason: event.metadata?.reason || "",
+      };
+    }
+
+    if (event.eventType === "renter_floor_plan_selection") {
+      const key = `${event.propertyId || "property"}:${
+        event.metadata?.floorPlanId || event.metadata?.floorPlanName || "floor-plan"
+      }`;
+      if (!floorPlanSelections.has(key)) {
+        floorPlanSelections.set(key, Boolean(event.metadata?.selected));
+      }
+    }
+  });
+
+  setRenterDecisions(decisions);
+  setTourPropertyIds(
+    [...new Set([
+      ...Object.entries(decisions)
+      .filter(([, decision]) => decision.status === "interested")
+      .map(([propertyId]) => propertyId),
+      ...[...floorPlanSelections.entries()]
+        .filter(([, selected]) => selected)
+        .map(([key]) => key.split(":")[0]),
+    ])]
+  );
+  setSelectedFloorPlanKeys(
+    [...floorPlanSelections.entries()]
+      .filter(([, selected]) => selected)
+      .map(([key]) => key)
+  );
+}
+
+function getLocalRenterEventStorageKey(leadId) {
+  return `belowMarketRenterEvents:${leadId}`;
+}
+
+function readLocalRenterEvents(leadId) {
+  try {
+    return JSON.parse(localStorage.getItem(getLocalRenterEventStorageKey(leadId)) || "[]");
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalRenterEvent(event) {
+  try {
+    const events = readLocalRenterEvents(event.leadId);
+    localStorage.setItem(
+      getLocalRenterEventStorageKey(event.leadId),
+      JSON.stringify([event, ...events].slice(0, 250))
+    );
+  } catch (error) {
+    console.warn("Could not save local renter feedback.", error);
+  }
 }

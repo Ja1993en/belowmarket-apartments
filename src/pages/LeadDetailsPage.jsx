@@ -89,7 +89,7 @@ export default function LeadDetailsPage() {
                 await Promise.all([
                     getSupabaseLeadById(leadId),
                     getSupabaseTourRequestsForLead(leadId),
-                    getSupabaseLeadEventsForLead(leadId),
+                    getSupabaseLeadEventsForLead(leadId, { limit: 250 }),
                 ]);
 
             setLead(supabaseLead);
@@ -128,7 +128,7 @@ export default function LeadDetailsPage() {
                 await Promise.all([
                     getSupabaseLeadById(leadId),
                     getSupabaseTourRequestsForLead(leadId),
-                    getSupabaseLeadEventsForLead(leadId),
+                    getSupabaseLeadEventsForLead(leadId, { limit: 250 }),
                 ]);
 
             setLead(supabaseLead);
@@ -160,6 +160,7 @@ export default function LeadDetailsPage() {
             .filter(Boolean)
         : [];
     const recommendationCount = recommendedProperties.length;
+    const renterResponseSummary = buildRenterResponseSummary(leadEvents);
     const sortedTourRequests = [...tourRequests].sort((a, b) =>
         String(b.createdAt || "").localeCompare(String(a.createdAt || ""))
     );
@@ -210,14 +211,8 @@ export default function LeadDetailsPage() {
                 category: "Tours",
             })),
             ...leadEvents
-                .filter((event) => isRecommendationViewEvent(event.eventType))
-                .map((event) => ({
-                    id: `renter-link-opened-${event.id}`,
-                    title: "Recommendation page viewed",
-                    description: getRecommendationViewDescription(event),
-                    createdAt: event.createdAt,
-                    category: "Renter",
-                })),
+                .map(mapLeadEventToActivity)
+                .filter(Boolean),
             ...savedActivityEvents.map((event) => ({
                 ...event,
                 category: event.category || "Admin",
@@ -679,6 +674,57 @@ export default function LeadDetailsPage() {
                             )}
                         </div>
                     </div>
+
+                    {renterResponseSummary.total > 0 && (
+                        <div className="overflow-hidden rounded-3xl border border-[#a9cfc2] bg-white shadow-sm">
+                            <div className="bg-[#173f3f] px-5 py-4 text-white">
+                                <p className="text-xs font-black uppercase tracking-wide text-[#f2b84b]">
+                                    Renter responses
+                                </p>
+                                <h2 className="mt-1 text-2xl font-black">
+                                    What {lead.name} selected
+                                </h2>
+                            </div>
+                            <div className="grid grid-cols-3 gap-px bg-[#d7e6df]">
+                                <RenterResponseMetric
+                                    label="Interested"
+                                    value={renterResponseSummary.interested.length}
+                                />
+                                <RenterResponseMetric
+                                    label="Floor plans"
+                                    value={renterResponseSummary.floorPlans.length}
+                                />
+                                <RenterResponseMetric
+                                    label="Questions"
+                                    value={renterResponseSummary.questions.length}
+                                />
+                            </div>
+                            {(renterResponseSummary.declined.length > 0 || renterResponseSummary.questions.length > 0) && (
+                                <div className="grid gap-2 p-4 sm:p-5">
+                                    {renterResponseSummary.questions.slice(0, 3).map((item) => (
+                                        <div key={item.id} className="rounded-xl bg-[#e7f3ee] px-3 py-2.5 ring-1 ring-[#a9cfc2]">
+                                            <p className="text-[10px] font-black uppercase text-[#1f6f63]">
+                                                Question · {item.propertyName || "Recommendation"}
+                                            </p>
+                                            <p className="mt-1 text-sm font-bold leading-5 text-[#102426]">
+                                                {item.metadata?.question}
+                                            </p>
+                                        </div>
+                                    ))}
+                                    {renterResponseSummary.declined.slice(0, 3).map((item) => (
+                                        <div key={item.id} className="flex items-center justify-between gap-3 rounded-xl bg-[#fff0ea] px-3 py-2.5 ring-1 ring-[#f4b6aa]">
+                                            <p className="min-w-0 truncate text-sm font-black text-[#102426]">
+                                                {item.propertyName}
+                                            </p>
+                                            <span className="shrink-0 text-xs font-bold text-[#b42318]">
+                                                {item.metadata?.reason || "Not for me"}
+                                            </span>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
 
                     <div className="rounded-3xl border border-[#d7e6df] bg-white p-6 shadow-sm">
                         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
@@ -1273,6 +1319,15 @@ export default function LeadDetailsPage() {
     );
 }
 
+function RenterResponseMetric({ label, value }) {
+    return (
+        <div className="bg-[#f8fbf8] px-3 py-3 text-center sm:px-4">
+            <p className="text-[10px] font-black uppercase text-[#526260]">{label}</p>
+            <p className="mt-1 text-xl font-black text-[#102426]">{value}</p>
+        </div>
+    );
+}
+
 function InfoCard({ icon: Icon, label, value }) {
     return (
         <div className="rounded-2xl bg-[#f5f8f1] p-4">
@@ -1349,8 +1404,104 @@ function getActivityCategoryClasses(category) {
     return "bg-[#e7f3ee] text-[#526260]";
 }
 
-function isRecommendationViewEvent(eventType) {
-    return ["renter_link_opened", "recommendation_page_viewed"].includes(eventType);
+function mapLeadEventToActivity(event) {
+    if (["renter_link_opened", "recommendation_page_viewed"].includes(event.eventType)) {
+        return {
+            id: `renter-link-opened-${event.id}`,
+            title: "Recommendation page viewed",
+            description: getRecommendationViewDescription(event),
+            createdAt: event.createdAt,
+            category: "Renter",
+        };
+    }
+
+    if (event.eventType === "renter_property_feedback") {
+        const interested = event.metadata?.status === "interested";
+        const undecided = event.metadata?.status === "undecided";
+        return {
+            id: `renter-property-feedback-${event.id}`,
+            title: undecided
+                ? "Property decision cleared"
+                : interested
+                    ? "Property marked interested"
+                    : "Property declined",
+            description: undecided
+                ? `${event.propertyName || "Property"} was returned to undecided.`
+                : interested
+                    ? `${event.propertyName || "Property"} was added to the renter's shortlist.`
+                    : `${event.propertyName || "Property"} was not a fit${event.metadata?.reason ? `: ${event.metadata.reason}` : "."}`,
+            createdAt: event.createdAt,
+            category: "Renter",
+        };
+    }
+
+    if (event.eventType === "renter_floor_plan_selection") {
+        return {
+            id: `renter-floor-plan-${event.id}`,
+            title: event.metadata?.selected
+                ? "Floor plan shortlisted"
+                : "Floor plan removed",
+            description: `${event.metadata?.floorPlanName || "Floor plan"} at ${event.propertyName || "the property"} was ${event.metadata?.selected ? "selected" : "removed"}.`,
+            createdAt: event.createdAt,
+            category: "Renter",
+        };
+    }
+
+    if (event.eventType === "renter_question_submitted") {
+        return {
+            id: `renter-question-${event.id}`,
+            title: "Renter asked a question",
+            description: `${event.propertyName || "Recommendation"}: ${event.metadata?.question || "Question submitted."}`,
+            createdAt: event.createdAt,
+            category: "Renter",
+        };
+    }
+
+    return null;
+}
+
+function buildRenterResponseSummary(events) {
+    const latestPropertyDecisions = new Map();
+    const latestFloorPlanDecisions = new Map();
+    const questions = [];
+
+    (events || []).forEach((event) => {
+        if (
+            event.eventType === "renter_property_feedback" &&
+            event.propertyId &&
+            !latestPropertyDecisions.has(event.propertyId)
+        ) {
+            latestPropertyDecisions.set(event.propertyId, event);
+        }
+
+        if (event.eventType === "renter_floor_plan_selection") {
+            const key = `${event.propertyId}:${event.metadata?.floorPlanId || event.metadata?.floorPlanName}`;
+            if (!latestFloorPlanDecisions.has(key)) {
+                latestFloorPlanDecisions.set(key, event);
+            }
+        }
+
+        if (event.eventType === "renter_question_submitted") questions.push(event);
+    });
+
+    const propertyDecisions = [...latestPropertyDecisions.values()];
+    const interested = propertyDecisions.filter(
+        (event) => event.metadata?.status === "interested"
+    );
+    const declined = propertyDecisions.filter(
+        (event) => event.metadata?.status === "not_for_me"
+    );
+    const floorPlans = [...latestFloorPlanDecisions.values()].filter(
+        (event) => event.metadata?.selected
+    );
+
+    return {
+        interested,
+        declined,
+        floorPlans,
+        questions,
+        total: interested.length + declined.length + floorPlans.length + questions.length,
+    };
 }
 
 function formatActivityDate(dateValue) {
