@@ -31,6 +31,10 @@ import { saveSupabaseLead } from "../data/supabaseLeadStorage";
 import { isLocalFallbackEnabled } from "../data/supabaseClient";
 import { formatAvailability as formatAvailabilityLabel } from "../utils/displayFormatters";
 import { trackGoogleAdsLeadConversion } from "../utils/googleAdsTracking";
+import {
+    createMapboxMap,
+    handleMapboxInitializationError,
+} from "../utils/mapboxRuntime";
 import CompareSavedOptionsPanel from "../components/propertySearch/CompareSavedOptionsPanel";
 
 const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN;
@@ -3666,13 +3670,18 @@ function PropertyLocationMap({
         if (!mapboxGl || !propertyCoordinates || !mapContainerRef.current) return;
 
         if (!mapRef.current) {
-            mapRef.current = new mapboxGl.Map({
-                container: mapContainerRef.current,
-                style: "mapbox://styles/mapbox/streets-v12",
-                center: [propertyCoordinates.longitude, propertyCoordinates.latitude],
-                zoom: 13,
-                attributionControl: false,
-            });
+            try {
+                mapRef.current = createMapboxMap(mapboxGl, {
+                    container: mapContainerRef.current,
+                    style: "mapbox://styles/mapbox/streets-v12",
+                    center: [propertyCoordinates.longitude, propertyCoordinates.latitude],
+                    zoom: 13,
+                    attributionControl: false,
+                });
+            } catch (error) {
+                handleMapboxInitializationError(error, setMapError);
+                return undefined;
+            }
 
             mapRef.current.addControl(
                 new mapboxGl.NavigationControl({ showCompass: false }),

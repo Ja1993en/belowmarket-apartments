@@ -33,6 +33,10 @@ import {
   getLocationInterpretation,
   matchPropertyToLocation,
 } from "../utils/locationMatching";
+import {
+  createMapboxMap,
+  handleMapboxInitializationError,
+} from "../utils/mapboxRuntime";
 
 import {
   getAnyLeadByToken,
@@ -1890,13 +1894,18 @@ function RecommendationMapPanel({
   useEffect(() => {
     if (!mapboxGl || !mapContainerRef.current || mapRef.current) return;
 
-    mapRef.current = new mapboxGl.Map({
-      container: mapContainerRef.current,
-      style: "mapbox://styles/mapbox/streets-v12",
-      center: DALLAS_CENTER,
-      zoom: 10.5,
-      attributionControl: false,
-    });
+    try {
+      mapRef.current = createMapboxMap(mapboxGl, {
+        container: mapContainerRef.current,
+        style: "mapbox://styles/mapbox/streets-v12",
+        center: DALLAS_CENTER,
+        zoom: 10.5,
+        attributionControl: false,
+      });
+    } catch (error) {
+      handleMapboxInitializationError(error, setMapError);
+      return undefined;
+    }
 
     mapRef.current.addControl(
       new mapboxGl.NavigationControl({ showCompass: false }),

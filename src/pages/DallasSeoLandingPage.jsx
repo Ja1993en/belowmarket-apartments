@@ -7,6 +7,10 @@ import {
   getPropertyPrimaryImage,
 } from "../data/propertySearchData";
 import { isNonRentOnlySpecialText } from "../utils/rentSpecials";
+import {
+  createMapboxMap,
+  handleMapboxInitializationError,
+} from "../utils/mapboxRuntime";
 
 const SEO_LANDING_PROPERTY_LIMIT = 10;
 const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN;
@@ -1881,13 +1885,18 @@ function MapboxLandingListingsMap({
   useEffect(() => {
     if (!mapboxGl || !mapContainerRef.current || mapRef.current) return;
 
-    mapRef.current = new mapboxGl.Map({
-      container: mapContainerRef.current,
-      style: "mapbox://styles/mapbox/streets-v12",
-      center: DALLAS_CENTER,
-      zoom: 10.5,
-      attributionControl: false,
-    });
+    try {
+      mapRef.current = createMapboxMap(mapboxGl, {
+        container: mapContainerRef.current,
+        style: "mapbox://styles/mapbox/streets-v12",
+        center: DALLAS_CENTER,
+        zoom: 10.5,
+        attributionControl: false,
+      });
+    } catch (error) {
+      handleMapboxInitializationError(error, setMapError);
+      return undefined;
+    }
 
     mapRef.current.addControl(
       new mapboxGl.NavigationControl({ showCompass: false }),
