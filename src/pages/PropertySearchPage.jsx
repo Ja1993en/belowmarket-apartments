@@ -4062,18 +4062,27 @@ function createSearchSpecialDealUnit({
 }
 
 function getFloorPlanSearchSpecial(floorPlan, property) {
-  const label =
+  const floorPlanLabel =
     floorPlan.currentSpecial ||
-    floorPlan.special?.label ||
-    property?.special ||
+    (typeof floorPlan.special === "string"
+      ? floorPlan.special
+      : floorPlan.special?.label) ||
     "";
+  const propertyLabel =
+    (typeof property?.special === "string"
+      ? property.special
+      : property?.special?.label) ||
+    "";
+  const label = floorPlanLabel || propertyLabel;
+  const canCalculateFromLabel =
+    Boolean(floorPlanLabel) || property?.specialAppliesToAllPlans === true;
   const freeWeeks =
     Number(floorPlan.freeWeeks || floorPlan.special?.freeWeeks || 0) ||
-    getWeeksFromSpecialText(label);
+    (canCalculateFromLabel ? getWeeksFromSpecialText(label) : 0);
   const rentCreditSpecial =
     floorPlan.rentCreditSpecial ||
     floorPlan.special?.rentCreditSpecial ||
-    getRentCreditSpecialFromText(label);
+    (canCalculateFromLabel ? getRentCreditSpecialFromText(label) : "");
 
   return {
     hasSpecial: freeWeeks > 0 || Boolean(rentCreditSpecial) || Boolean(label),
