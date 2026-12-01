@@ -336,7 +336,9 @@ function normalizeListingFloorPlans(property) {
                 available: "Contact for availability",
                 status: "available",
                 special:
-                    property.special && property.special !== "Special not listed"
+                    property.specialAppliesToAllPlans === true &&
+                    property.special &&
+                    property.special !== "Special not listed"
                         ? { label: property.special }
                         : null,
                 availableUnits: [],
@@ -359,7 +361,10 @@ function normalizeListingFloorPlans(property) {
                 belowMarketPercent: property.belowMarketPercent || "",
                 available: "Not set",
                 status: "available",
-                special: property.special ? { label: property.special } : null,
+                special:
+                    property.specialAppliesToAllPlans === true && property.special
+                        ? { label: property.special }
+                        : null,
                 availableUnits: [],
             });
         }
@@ -858,6 +863,8 @@ function getPropertySeoAdditionalProperties({
         effectiveRentLabel: property?.effectiveRent || "",
         hasPropertySpecial: Boolean(specialLabel),
         listingFloorPlans,
+        propertySpecialAppliesToAllPlans:
+            property?.specialAppliesToAllPlans === true,
         propertySpecialLabel: specialLabel || "No active special",
         startingRentLabel: property?.startingRent || property?.rent || "Contact for pricing",
     });
@@ -890,6 +897,8 @@ function getPropertySeoFaqs({
         effectiveRentLabel: property?.effectiveRent || "",
         hasPropertySpecial: Boolean(specialLabel),
         listingFloorPlans,
+        propertySpecialAppliesToAllPlans:
+            property?.specialAppliesToAllPlans === true,
         propertySpecialLabel: specialLabel || "No active special",
         startingRentLabel: property?.startingRent || property?.rent || "Contact for pricing",
     });
@@ -5440,6 +5449,8 @@ function getSelectedPropertyComparePriceSummary(property, selectedFloorPlanRows 
                 effectiveRentLabel: propertyPriceSummary.effectiveRentLabel,
                 hasPropertySpecial: Boolean(property.special || property.specialLabel),
                 listingFloorPlans: selectedFloorPlans,
+                propertySpecialAppliesToAllPlans:
+                    property.specialAppliesToAllPlans === true,
                 propertySpecialLabel:
                     property.special?.label || property.special || property.specialLabel || "",
                 startingRentLabel: propertyPriceSummary.normalRentLabel,
@@ -5557,6 +5568,8 @@ function getCompactPropertySeoSummary({
             propertySpecialLabel && propertySpecialLabel !== "No active special listed"
         ),
         listingFloorPlans,
+        propertySpecialAppliesToAllPlans:
+            property?.specialAppliesToAllPlans === true,
         propertySpecialLabel,
         startingRentLabel: property?.startingRent || property?.rent || "Contact for pricing",
     });
@@ -5586,6 +5599,8 @@ function getRenterValueToolkit({
         effectiveRentLabel,
         hasPropertySpecial,
         listingFloorPlans,
+        propertySpecialAppliesToAllPlans:
+            property?.specialAppliesToAllPlans === true,
         propertySpecialLabel,
         startingRentLabel,
     });
@@ -5643,6 +5658,7 @@ function getPropertyLevelRentSummary({
     effectiveRentLabel,
     hasPropertySpecial,
     listingFloorPlans,
+    propertySpecialAppliesToAllPlans = false,
     propertySpecialLabel,
     startingRentLabel,
 }) {
@@ -5660,6 +5676,8 @@ function getPropertyLevelRentSummary({
                         floorPlan.rent ||
                         floorPlan.startingRent ||
                         startingRentLabel,
+                    allowSpecialFallbackCalculation:
+                        propertySpecialAppliesToAllPlans,
                     specialFallbackLabel: propertySpecialLabel,
                 }),
             ];
@@ -5675,6 +5693,8 @@ function getPropertyLevelRentSummary({
                     floorPlan.startingRent ||
                     startingRentLabel,
                 unit,
+                allowSpecialFallbackCalculation:
+                    propertySpecialAppliesToAllPlans,
                 specialFallbackLabel: propertySpecialLabel,
             })
         );
@@ -5714,6 +5734,7 @@ function getPropertyLevelRentSummary({
 }
 
 function createPropertySummaryRow({
+    allowSpecialFallbackCalculation = false,
     floorPlan,
     rentLabel,
     specialFallbackLabel,
@@ -5722,23 +5743,27 @@ function createPropertySummaryRow({
     const normalRent = parseCurrency(
         rentLabel || floorPlan.totalMonthlyRent || floorPlan.rent || floorPlan.startingRent
     );
-    const specialLabel =
+    const exactSpecialLabel =
         unit?.currentSpecial ||
         unit?.special?.label ||
         floorPlan.special?.label ||
         floorPlan.currentSpecial ||
-        specialFallbackLabel ||
         "";
+    const specialLabel = exactSpecialLabel || specialFallbackLabel || "";
+    const canCalculateFromLabel =
+        Boolean(exactSpecialLabel) || allowSpecialFallbackCalculation;
     const freeWeeks =
         Number(unit?.freeWeeks || unit?.special?.freeWeeks || floorPlan.special?.freeWeeks || 0) ||
-        getFreeWeeksFromSpecialLabel(specialLabel);
+        (canCalculateFromLabel ? getFreeWeeksFromSpecialLabel(specialLabel) : 0);
     const rentCreditSpecialNumber =
         parseCurrency(
             unit?.rentCreditSpecial ||
             unit?.special?.rentCreditSpecial ||
             floorPlan.rentCreditSpecial ||
             floorPlan.special?.rentCreditSpecial ||
-            getRentCreditSpecialFromLabel(specialLabel)
+            (canCalculateFromLabel
+                ? getRentCreditSpecialFromLabel(specialLabel)
+                : "")
         );
     const leaseMonths = Number(floorPlan.leaseTermMonths || floorPlan.special?.leaseTermMonths || 12);
     const enteredEffectiveRent = parseCurrency(floorPlan.effectiveRent);
