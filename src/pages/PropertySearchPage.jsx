@@ -1070,14 +1070,22 @@ export default function PropertySearchPage() {
       </section>
 
       <section className="bma-shell py-5 lg:py-6">
-        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
+        <div
+          ref={resultsTopRef}
+          className="flex flex-col justify-between gap-4 md:flex-row md:items-end"
+        >
           <div>
-            <p className="flex flex-wrap items-center gap-2 text-sm font-black text-[#1f6f63]">
-              <span>Apartment results</span>
-              <span className="rounded-full bg-[#e7f3ee] px-3 py-1 text-xs font-black text-[#1f6f63]">
-                {filteredProperties.length} result{filteredProperties.length === 1 ? "" : "s"}
-              </span>
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm font-black text-[#1f6f63]">Apartment results</p>
+              <p className="text-sm font-black text-[#102426]">
+                Showing{" "}
+                {filteredProperties.length > 0
+                  ? `${visibleResultStartIndex + 1}-${visibleResultEndIndex}`
+                  : "0"}{" "}
+                of {filteredProperties.length} listing
+                {filteredProperties.length === 1 ? "" : "s"}
+              </p>
+            </div>
             <h1 className="mt-1 text-3xl font-black leading-tight text-[#102426] lg:text-4xl">
               {searchFromUrl ? `${searchFromUrl} apartments` : "Apartments near you"}
             </h1>
@@ -1105,35 +1113,7 @@ export default function PropertySearchPage() {
 
         <div className="mt-5 grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(300px,36vw)] md:items-start lg:grid-cols-[minmax(0,1fr)_minmax(340px,36vw)] xl:grid-cols-[minmax(0,1fr)_minmax(420px,38vw)]">
           <div className="order-2 min-w-0 md:order-1">
-            <div
-              ref={resultsTopRef}
-              className="rounded-xl border border-[#d7e6df] bg-white p-4 shadow-sm"
-            >
-              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                <div>
-                  <p className="text-sm font-black text-[#102426]">
-                    Showing{" "}
-                    {filteredProperties.length > 0
-                      ? `${visibleResultStartIndex + 1}-${visibleResultEndIndex}`
-                      : "0"}{" "}
-                    of {filteredProperties.length} listing
-                    {filteredProperties.length === 1 ? "" : "s"}
-                  </p>
-                  <p className="mt-1 text-xs font-bold text-[#526260]">
-                    Best deals and matching floor plans update when filters change.
-                  </p>
-                </div>
-                {hasMultipleResultsPages && (
-                  <div className="flex flex-wrap gap-2">
-                    <span className="rounded-full bg-[#f5f8f1] px-3 py-1.5 text-xs font-black text-[#526260] ring-1 ring-[#d7e6df]">
-                      Page {safeResultsPage} of {totalResultsPages}
-                    </span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="mt-4 grid gap-4">
+            <div className="grid gap-4">
               {visibleFilteredProperties.map((property) => (
                 <SearchResultCard
                   key={property.id}
