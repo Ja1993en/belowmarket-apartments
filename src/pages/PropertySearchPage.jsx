@@ -16,7 +16,6 @@ import {
 import {
   buildLocationSearchContext,
   getLocationEntryHelperText,
-  getLocationInterpretation,
 } from "../utils/locationMatching";
 import {
   getBudgetQualificationMessage,
@@ -1052,13 +1051,6 @@ export default function PropertySearchPage() {
               />
             )}
           </form>
-
-          {searchFromUrl && locationSearchContext.isLocationQuery && (
-            <div className="mt-2 flex items-start gap-2 rounded-xl bg-[#e7f3ee] px-3 py-2 text-xs font-bold leading-5 text-[#173f3f] ring-1 ring-[#a9cfc2]">
-              <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>{getLocationInterpretation(locationSearchContext)}</span>
-            </div>
-          )}
 
           {propertyLoadError && (
             <div className="mt-3 rounded-2xl bg-[#fde8df] p-4 text-sm font-bold text-[#b33818] ring-1 ring-[#f4b39f]">
