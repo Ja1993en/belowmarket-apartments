@@ -8,8 +8,11 @@ import {
     getPropertySearchSuggestions,
     getPublicSearchProperties,
 } from "../data/propertySearchData";
+import {
+    calculateEstimatedRentAfterSpecial,
+    getRentConcessionDetails,
+} from "../utils/rentSpecials";
 
-const LEASING_WEEKS_PER_MONTH = 4;
 const FEATURED_DALLAS_DEAL_LIMIT = 4;
 const HOME_RENTER_FAQS = [
     {
@@ -440,7 +443,7 @@ export default function HomePage() {
 
 function getSearchFloorPlans(property) {
     if (!property.floorPlans?.length) {
-        const freeWeeks = getWeeksFromSpecialLabel(property.special);
+        const specialDetails = getRentConcessionDetails(property.special);
         const pricing = calculateFloorPlanPricing({
             startingRent: property.rent || "",
             requiredMonthlyFees: property.requiredMonthlyFees || "",
@@ -449,8 +452,11 @@ function getSearchFloorPlans(property) {
             marketRent: property.marketRent || "",
             savings: property.savings || "",
             belowMarketPercent: property.belowMarketPercent || "",
-            freeWeeks,
-            leaseTermMonths: 12,
+            specialLabel: property.special || "",
+            freeWeeks: specialDetails.freeWeeks,
+            rentCreditSpecial: specialDetails.rentCredit,
+            percentageDiscount: specialDetails.percentageDiscount,
+            leaseTermMonths: specialDetails.leaseTermMonths || 12,
         });
 
         return [
@@ -463,8 +469,10 @@ function getSearchFloorPlans(property) {
                 marketRent: property.marketRent || "",
                 ...pricing,
                 currentSpecial: property.special || "",
-                freeWeeks,
-                leaseTermMonths: 12,
+                freeWeeks: specialDetails.freeWeeks,
+                rentCreditSpecial: specialDetails.rentCredit,
+                percentageDiscount: specialDetails.percentageDiscount,
+                leaseTermMonths: specialDetails.leaseTermMonths || 12,
                 availableUnits: [],
             },
         ];
@@ -472,7 +480,7 @@ function getSearchFloorPlans(property) {
 
     return property.floorPlans.map((floorPlan, index) => {
         if (typeof floorPlan === "string") {
-            const freeWeeks = getWeeksFromSpecialLabel(property.special);
+            const specialDetails = getRentConcessionDetails(property.special);
             const pricing = calculateFloorPlanPricing({
                 startingRent: property.rent || "",
                 requiredMonthlyFees: property.requiredMonthlyFees || "",
@@ -481,8 +489,11 @@ function getSearchFloorPlans(property) {
                 marketRent: property.marketRent || "",
                 savings: property.savings || "",
                 belowMarketPercent: property.belowMarketPercent || "",
-                freeWeeks,
-                leaseTermMonths: 12,
+                specialLabel: property.special || "",
+                freeWeeks: specialDetails.freeWeeks,
+                rentCreditSpecial: specialDetails.rentCredit,
+                percentageDiscount: specialDetails.percentageDiscount,
+                leaseTermMonths: specialDetails.leaseTermMonths || 12,
             });
 
             return {
@@ -494,22 +505,36 @@ function getSearchFloorPlans(property) {
                 marketRent: property.marketRent || "",
                 ...pricing,
                 currentSpecial: property.special || "",
-                freeWeeks,
-                leaseTermMonths: 12,
+                freeWeeks: specialDetails.freeWeeks,
+                rentCreditSpecial: specialDetails.rentCredit,
+                percentageDiscount: specialDetails.percentageDiscount,
+                leaseTermMonths: specialDetails.leaseTermMonths || 12,
                 availableUnits: [],
             };
         }
 
         const specialLabel =
             floorPlan.currentSpecial || floorPlan.special?.label || property.special || "";
+        const specialDetails = getRentConcessionDetails(specialLabel);
         const freeWeeks = Number(
-            floorPlan.freeWeeks ?? floorPlan.special?.freeWeeks ?? getWeeksFromSpecialLabel(specialLabel)
+            floorPlan.freeWeeks ?? floorPlan.special?.freeWeeks ?? specialDetails.freeWeeks
         );
         const rentCreditSpecial =
             floorPlan.rentCreditSpecial ||
             floorPlan.special?.rentCreditSpecial ||
-            getRentCreditSpecialFromLabel(specialLabel);
-        const leaseTermMonths = Number(floorPlan.leaseTermMonths || floorPlan.special?.leaseTermMonths || 12);
+            specialDetails.rentCredit;
+        const percentageDiscount = Number(
+            floorPlan.percentageDiscount ||
+            floorPlan.special?.percentageDiscount ||
+            specialDetails.percentageDiscount ||
+            0
+        );
+        const leaseTermMonths = Number(
+            specialDetails.leaseTermMonths ||
+            floorPlan.leaseTermMonths ||
+            floorPlan.special?.leaseTermMonths ||
+            12
+        );
         const startingRent = floorPlan.startingRent || floorPlan.rent || property.rent || "";
         const requiredMonthlyFees = floorPlan.requiredMonthlyFees || property.requiredMonthlyFees || "";
         const totalMonthlyRent =
@@ -527,8 +552,10 @@ function getSearchFloorPlans(property) {
             marketRent,
             savings: floorPlan.savings || property.savings || "",
             belowMarketPercent: floorPlan.belowMarketPercent || property.belowMarketPercent || "",
+            specialLabel,
             freeWeeks,
             rentCreditSpecial,
+            percentageDiscount,
             leaseTermMonths,
         });
 
@@ -543,6 +570,7 @@ function getSearchFloorPlans(property) {
             currentSpecial: specialLabel,
             freeWeeks,
             rentCreditSpecial,
+            percentageDiscount,
             leaseTermMonths,
             availableUnits: floorPlan.availableUnits || [],
         };
@@ -556,11 +584,16 @@ function calculateFloorPlanPricing(floorPlan) {
     const totalMonthlyRentNumber =
         enteredTotalMonthlyRentNumber || startingRentNumber + requiredMonthlyFeesNumber;
     const marketRentNumber = parseCurrency(floorPlan.marketRent);
-    const freeWeeks = Number(floorPlan.freeWeeks || 0);
-    const rentCreditSpecialNumber = parseCurrency(floorPlan.rentCreditSpecial);
-    const leaseTermMonths = Number(floorPlan.leaseTermMonths || 12);
+    const specialEstimate = calculateEstimatedRentAfterSpecial({
+        listedRent: startingRentNumber,
+        specialLabel: floorPlan.specialLabel,
+        freeWeeks: floorPlan.freeWeeks,
+        rentCreditSpecial: floorPlan.rentCreditSpecial,
+        percentageDiscount: floorPlan.percentageDiscount,
+        leaseTermMonths: floorPlan.leaseTermMonths,
+    });
 
-    if (!startingRentNumber || (!freeWeeks && !rentCreditSpecialNumber) || !leaseTermMonths) {
+    if (!startingRentNumber || !specialEstimate.hasCalculableRentReduction) {
         return {
             totalMonthlyRent: totalMonthlyRentNumber ? formatCurrency(totalMonthlyRentNumber) : "",
             effectiveRent: floorPlan.effectiveRent || (totalMonthlyRentNumber ? formatCurrency(totalMonthlyRentNumber) : floorPlan.startingRent || ""),
@@ -570,9 +603,7 @@ function calculateFloorPlanPricing(floorPlan) {
         };
     }
 
-    const freeMonths = freeWeeks / LEASING_WEEKS_PER_MONTH;
-    const monthlyConcession =
-        (startingRentNumber * freeMonths + rentCreditSpecialNumber) / leaseTermMonths;
+    const monthlyConcession = specialEstimate.monthlySavings;
     const effectiveRentNumber = Math.max(totalMonthlyRentNumber - monthlyConcession, 0);
     const savingsNumber = Math.max(totalMonthlyRentNumber - effectiveRentNumber, 0);
     const comparisonRent = marketRentNumber || totalMonthlyRentNumber;
@@ -747,6 +778,7 @@ function getSpecialDealUnits(floorPlans) {
                     specialLabel: floorPlanSpecial.label,
                     freeWeeks: floorPlanSpecial.freeWeeks,
                     rentCreditSpecial: floorPlanSpecial.rentCreditSpecial,
+                    percentageDiscount: floorPlanSpecial.percentageDiscount,
                 }),
             ];
         }
@@ -762,6 +794,7 @@ function getSpecialDealUnits(floorPlans) {
                 specialLabel: unitSpecial.label,
                 freeWeeks: unitSpecial.freeWeeks,
                 rentCreditSpecial: unitSpecial.rentCreditSpecial,
+                percentageDiscount: unitSpecial.percentageDiscount,
             });
         });
     });
@@ -773,6 +806,7 @@ function createSpecialDealUnit({
     specialLabel,
     freeWeeks,
     rentCreditSpecial,
+    percentageDiscount,
 }) {
     const pricing = calculateFloorPlanPricing({
         startingRent: unitRent,
@@ -781,8 +815,10 @@ function createSpecialDealUnit({
         marketRent: floorPlan.marketRent,
         savings: floorPlan.savings,
         belowMarketPercent: floorPlan.belowMarketPercent,
+        specialLabel,
         freeWeeks,
         rentCreditSpecial,
+        percentageDiscount,
         leaseTermMonths: floorPlan.leaseTermMonths,
     });
     const effectiveRentNumber =
@@ -845,18 +881,27 @@ function getNormalRentRangeLabel(property, floorPlans) {
 
 function getFloorPlanSpecial(floorPlan) {
     const label = floorPlan.currentSpecial || floorPlan.special?.label || "";
+    const specialDetails = getRentConcessionDetails(label);
     const freeWeeks =
         Number(floorPlan.freeWeeks || floorPlan.special?.freeWeeks || 0) ||
-        getWeeksFromSpecialLabel(label);
+        specialDetails.freeWeeks;
     const rentCreditSpecial =
         floorPlan.rentCreditSpecial ||
         floorPlan.special?.rentCreditSpecial ||
-        getRentCreditSpecialFromLabel(label);
+        specialDetails.rentCredit;
+    const percentageDiscount =
+        Number(floorPlan.percentageDiscount || floorPlan.special?.percentageDiscount || 0) ||
+        specialDetails.percentageDiscount;
 
     return {
-        hasSpecial: freeWeeks > 0 || Boolean(rentCreditSpecial) || Boolean(label),
+        hasSpecial:
+            freeWeeks > 0 ||
+            Boolean(rentCreditSpecial) ||
+            percentageDiscount > 0 ||
+            Boolean(label),
         freeWeeks,
         rentCreditSpecial,
+        percentageDiscount,
         label:
             label ||
             getSpecialLabel(freeWeeks, rentCreditSpecial) ||
@@ -875,12 +920,7 @@ function getUnitSpecial(unit, floorPlanSpecial) {
         getAdminFeeSpecialTypeFromLabel(adminFeeSpecial || unit.currentSpecial || unit.special?.label || "");
 
     if (unit.specialMode === "none") {
-        return {
-            hasSpecial: false,
-            freeWeeks: 0,
-            rentCreditSpecial: "",
-            label: "",
-        };
+        return floorPlanSpecial;
     }
 
     const unitFreeWeeks = Number(unit.freeWeeks || unit.special?.freeWeeks || 0);
@@ -889,8 +929,17 @@ function getUnitSpecial(unit, floorPlanSpecial) {
         unit.rentCreditSpecial ||
         unit.special?.rentCreditSpecial ||
         getRentCreditSpecialFromLabel(unitLabel);
+    const unitPercentageDiscount =
+        Number(unit.percentageDiscount || unit.special?.percentageDiscount || 0) ||
+        getRentConcessionDetails(unitLabel).percentageDiscount;
 
-    if (unit.specialMode === "custom" || unitFreeWeeks > 0 || unitRentCreditSpecial || unitLabel) {
+    if (
+        unit.specialMode === "custom" ||
+        unitFreeWeeks > 0 ||
+        unitRentCreditSpecial ||
+        unitPercentageDiscount > 0 ||
+        unitLabel
+    ) {
         const label = getSpecialLabel(
             unitFreeWeeks,
             unitRentCreditSpecial,
@@ -902,10 +951,12 @@ function getUnitSpecial(unit, floorPlanSpecial) {
             hasSpecial:
                 unitFreeWeeks > 0 ||
                 Boolean(unitRentCreditSpecial) ||
+                unitPercentageDiscount > 0 ||
                 Boolean(unitLabel) ||
                 Boolean(adminFeeSpecial),
             freeWeeks: unitFreeWeeks,
             rentCreditSpecial: unitRentCreditSpecial,
+            percentageDiscount: unitPercentageDiscount,
             label: label || unitLabel || (unitFreeWeeks > 0 ? `${unitFreeWeeks} weeks free` : ""),
         };
     }
@@ -915,6 +966,7 @@ function getUnitSpecial(unit, floorPlanSpecial) {
             hasSpecial: floorPlanSpecial.hasSpecial || Boolean(adminFeeSpecial),
             freeWeeks: floorPlanSpecial.freeWeeks,
             rentCreditSpecial: floorPlanSpecial.rentCreditSpecial,
+            percentageDiscount: floorPlanSpecial.percentageDiscount,
             label: getSpecialLabel(
                 floorPlanSpecial.freeWeeks,
                 floorPlanSpecial.rentCreditSpecial,
@@ -1003,11 +1055,6 @@ function normalizeYearBuilt(value) {
     return Number.isFinite(year) ? year : 0;
 }
 
-function getWeeksFromSpecialLabel(label) {
-    const match = String(label || "").match(/(\d+(?:\.\d+)?)\s*\+?\s*weeks?/i);
-    return match ? Number(match[1]) : 0;
-}
-
 function getSpecialLabel(
     freeWeeks,
     rentCreditSpecial = "",
@@ -1059,8 +1106,8 @@ function getFeeSpecialLabel(adminFeeSpecial, adminFeeSpecialType) {
 }
 
 function getRentCreditSpecialFromLabel(label) {
-    const match = String(label || "").match(/\$?\s*([\d,]+(?:\.\d+)?)\s*(?:off|rent credit|credit)/i);
-    return match ? formatCurrency(Number(match[1].replace(/,/g, ""))) : "";
+    const rentCredit = getRentConcessionDetails(label).rentCredit;
+    return rentCredit ? formatCurrency(rentCredit) : "";
 }
 
 function getRentCreditSpecialLabel(rentCreditSpecial) {

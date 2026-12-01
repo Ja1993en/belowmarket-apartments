@@ -30,6 +30,10 @@ import { saveLeadEventInBackground } from "../data/supabaseLeadEvents";
 import { saveSupabaseLead } from "../data/supabaseLeadStorage";
 import { isLocalFallbackEnabled } from "../data/supabaseClient";
 import { formatAvailability as formatAvailabilityLabel } from "../utils/displayFormatters";
+import {
+    calculateEstimatedRentAfterSpecial,
+    getRentConcessionDetails,
+} from "../utils/rentSpecials";
 import { trackGoogleAdsLeadConversion } from "../utils/googleAdsTracking";
 import {
     createMapboxMap,
@@ -317,7 +321,15 @@ const amenities = [
 ];
 
 function normalizeListingFloorPlans(property) {
-    const addMarketBenchmark = (plan) => enrichFloorPlanWithMarketBenchmark(property, plan);
+    const propertySpecial =
+        property?.special && property.special !== "Special not listed"
+            ? normalizeSpecial(property.special)
+            : null;
+    const finalizeFloorPlan = (plan) =>
+        enrichFloorPlanWithMarketBenchmark(
+            property,
+            enrichFloorPlanWithEstimatedSpecial(plan)
+        );
 
     if (!property?.floorPlans?.length) {
         if (!property) return [];
@@ -335,21 +347,16 @@ function normalizeListingFloorPlans(property) {
                 belowMarketPercent: property.belowMarketPercent || "",
                 available: "Contact for availability",
                 status: "available",
-                special:
-                    property.specialAppliesToAllPlans === true &&
-                    property.special &&
-                    property.special !== "Special not listed"
-                        ? { label: property.special }
-                        : null,
+                special: propertySpecial,
                 availableUnits: [],
                 image: getPropertyPrimaryImage(property),
             },
-        ].map(addMarketBenchmark);
+        ].map(finalizeFloorPlan);
     }
 
     return property.floorPlans.map((plan, index) => {
         if (typeof plan === "string") {
-            return addMarketBenchmark({
+            return finalizeFloorPlan({
                 name: plan,
                 beds: property.bedrooms?.[0] || "Not set",
                 baths: "Not set",
@@ -361,15 +368,12 @@ function normalizeListingFloorPlans(property) {
                 belowMarketPercent: property.belowMarketPercent || "",
                 available: "Not set",
                 status: "available",
-                special:
-                    property.specialAppliesToAllPlans === true && property.special
-                        ? { label: property.special }
-                        : null,
+                special: propertySpecial,
                 availableUnits: [],
             });
         }
 
-        return addMarketBenchmark({
+        return finalizeFloorPlan({
             ...plan,
             name: plan.name || `Floor Plan ${index + 1}`,
             beds: plan.bedrooms ?? plan.beds ?? "Not set",
@@ -383,7 +387,8 @@ function normalizeListingFloorPlans(property) {
             belowMarketPercent: plan.belowMarketPercent || "",
             available: plan.availability || plan.available || "Not set",
             status: plan.status || "available",
-            special: normalizeSpecial(plan.special, plan.currentSpecial),
+            special:
+                normalizeSpecial(plan.special, plan.currentSpecial) || propertySpecial,
             availableUnits: plan.availableUnits || [],
         });
     });
@@ -403,9 +408,42 @@ function normalizeSpecial(special, fallbackLabel = "") {
 
     return {
         label,
-        freeWeeks: getFreeWeeksFromSpecialLabel(label),
-        rentCreditSpecial: getRentCreditSpecialFromLabel(label),
-        leaseTermMonths: 12,
+        ...getRentConcessionDetails(label),
+    };
+}
+
+function enrichFloorPlanWithEstimatedSpecial(plan) {
+    const specialLabel = plan.special?.label || "";
+    const listedRentValues = parseCurrencyValues(
+        plan.totalMonthlyRent || plan.rent || plan.startingRent
+    );
+    const estimates = listedRentValues
+        .map((listedRent) =>
+            calculateEstimatedRentAfterSpecial({
+                listedRent,
+                specialLabel,
+                freeWeeks: plan.special?.freeWeeks,
+                rentCreditSpecial:
+                    plan.special?.rentCreditSpecial || plan.special?.rentCredit,
+                percentageDiscount: plan.special?.percentageDiscount,
+                leaseTermMonths:
+                    plan.special?.leaseTermMonths || plan.leaseTermMonths,
+            })
+        )
+        .filter((estimate) => estimate.hasCalculableRentReduction);
+
+    if (estimates.length === 0) return plan;
+
+    return {
+        ...plan,
+        effectiveRent: formatRentRange(
+            estimates.map((estimate) => estimate.estimatedRent),
+            plan.effectiveRent || plan.rent
+        ),
+        savings: formatRentRange(
+            estimates.map((estimate) => estimate.monthlySavings),
+            plan.savings || ""
+        ),
     };
 }
 
@@ -5691,7 +5729,6 @@ function getPropertyLevelRentSummary({
     effectiveRentLabel,
     hasPropertySpecial,
     listingFloorPlans,
-    propertySpecialAppliesToAllPlans = false,
     propertySpecialLabel,
     startingRentLabel,
 }) {
@@ -5709,8 +5746,6 @@ function getPropertyLevelRentSummary({
                         floorPlan.rent ||
                         floorPlan.startingRent ||
                         startingRentLabel,
-                    allowSpecialFallbackCalculation:
-                        propertySpecialAppliesToAllPlans,
                     specialFallbackLabel: propertySpecialLabel,
                 }),
             ];
@@ -5726,8 +5761,6 @@ function getPropertyLevelRentSummary({
                     floorPlan.startingRent ||
                     startingRentLabel,
                 unit,
-                allowSpecialFallbackCalculation:
-                    propertySpecialAppliesToAllPlans,
                 specialFallbackLabel: propertySpecialLabel,
             })
         );
@@ -5767,7 +5800,6 @@ function getPropertyLevelRentSummary({
 }
 
 function createPropertySummaryRow({
-    allowSpecialFallbackCalculation = false,
     floorPlan,
     rentLabel,
     specialFallbackLabel,
@@ -5783,31 +5815,42 @@ function createPropertySummaryRow({
         floorPlan.currentSpecial ||
         "";
     const specialLabel = exactSpecialLabel || specialFallbackLabel || "";
-    const canCalculateFromLabel =
-        Boolean(exactSpecialLabel) || allowSpecialFallbackCalculation;
+    const parsedSpecial = getRentConcessionDetails(specialLabel);
     const freeWeeks =
         Number(unit?.freeWeeks || unit?.special?.freeWeeks || floorPlan.special?.freeWeeks || 0) ||
-        (canCalculateFromLabel ? getFreeWeeksFromSpecialLabel(specialLabel) : 0);
-    const rentCreditSpecialNumber =
-        parseCurrency(
-            unit?.rentCreditSpecial ||
-            unit?.special?.rentCreditSpecial ||
-            floorPlan.rentCreditSpecial ||
-            floorPlan.special?.rentCreditSpecial ||
-            (canCalculateFromLabel
-                ? getRentCreditSpecialFromLabel(specialLabel)
-                : "")
-        );
-    const leaseMonths = Number(floorPlan.leaseTermMonths || floorPlan.special?.leaseTermMonths || 12);
+        parsedSpecial.freeWeeks;
+    const rentCreditSpecial =
+        unit?.rentCreditSpecial ||
+        unit?.special?.rentCreditSpecial ||
+        floorPlan.rentCreditSpecial ||
+        floorPlan.special?.rentCreditSpecial ||
+        parsedSpecial.rentCredit;
+    const percentageDiscount =
+        Number(
+            unit?.percentageDiscount ||
+            unit?.special?.percentageDiscount ||
+            floorPlan.percentageDiscount ||
+            floorPlan.special?.percentageDiscount ||
+            0
+        ) || parsedSpecial.percentageDiscount;
+    const leaseMonths = Number(
+        parsedSpecial.leaseTermMonths ||
+        floorPlan.leaseTermMonths ||
+        floorPlan.special?.leaseTermMonths ||
+        12
+    );
     const enteredEffectiveRent = parseCurrency(floorPlan.effectiveRent);
-    const effectiveRent =
-        normalRent && (freeWeeks || rentCreditSpecialNumber) && leaseMonths
-            ? Math.max(
-                normalRent -
-                    (normalRent * (freeWeeks / 4) + rentCreditSpecialNumber) / leaseMonths,
-                0
-            )
-            : enteredEffectiveRent || normalRent;
+    const estimatedRent = calculateEstimatedRentAfterSpecial({
+        listedRent: normalRent,
+        specialLabel,
+        freeWeeks,
+        rentCreditSpecial,
+        percentageDiscount,
+        leaseTermMonths: leaseMonths,
+    });
+    const effectiveRent = estimatedRent.hasCalculableRentReduction
+        ? estimatedRent.estimatedRent
+        : enteredEffectiveRent || normalRent;
 
     return {
         normalRent,
@@ -5817,13 +5860,12 @@ function createPropertySummaryRow({
 }
 
 function getFreeWeeksFromSpecialLabel(label) {
-    const match = String(label || "").match(/(\d+(?:\.\d+)?)\s*weeks?\s*free/i);
-    return match ? Number(match[1]) : 0;
+    return getRentConcessionDetails(label).freeWeeks;
 }
 
 function getRentCreditSpecialFromLabel(label) {
-    const match = String(label || "").match(/\$?\s*([\d,]+(?:\.\d+)?)\s*(?:off|rent credit|credit)/i);
-    return match ? formatCurrency(Number(match[1].replace(/,/g, ""))) : "";
+    const rentCredit = getRentConcessionDetails(label).rentCredit;
+    return rentCredit ? formatCurrency(rentCredit) : "";
 }
 
 function formatSpecialSummary(specialLabels) {
