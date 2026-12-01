@@ -868,10 +868,16 @@ function getPropertySeoAdditionalProperties({
         propertySpecialLabel: specialLabel || "No active special",
         startingRentLabel: property?.startingRent || property?.rent || "Contact for pricing",
     });
+    const hasDistinctEffectiveRent =
+        rentSummary.effectiveRentLabel &&
+        rentSummary.effectiveRentLabel !== rentSummary.normalRentLabel;
     const values = [
         { name: "Active special", value: specialLabel || "No active special listed" },
         { name: "Normal rent range", value: rentSummary.normalRentLabel },
-        { name: "Estimated effective rent range", value: rentSummary.effectiveRentLabel },
+        {
+            name: "Estimated effective rent range",
+            value: hasDistinctEffectiveRent ? rentSummary.effectiveRentLabel : "",
+        },
         { name: "Availability", value: rentSummary.availabilityLabel },
         { name: "Required monthly fees", value: property?.requiredMonthlyFees || property?.monthlyFees || "" },
         { name: "Pet policy", value: property?.petPolicy || property?.petsAllowed || "" },
@@ -902,6 +908,9 @@ function getPropertySeoFaqs({
         propertySpecialLabel: specialLabel || "No active special",
         startingRentLabel: property?.startingRent || property?.rent || "Contact for pricing",
     });
+    const hasDistinctEffectiveRent =
+        rentSummary.effectiveRentLabel &&
+        rentSummary.effectiveRentLabel !== rentSummary.normalRentLabel;
 
     return [
         {
@@ -912,7 +921,11 @@ function getPropertySeoFaqs({
         },
         {
             question: `What rent should renters compare at ${propertyName}?`,
-            answer: `${propertyName} shows normal rent around ${rentSummary.normalRentLabel} and estimated effective value around ${rentSummary.effectiveRentLabel}. Effective rent is an estimate of deal value, not always the monthly amount due.`,
+            answer: hasDistinctEffectiveRent
+                ? `${propertyName} shows normal rent around ${rentSummary.normalRentLabel} and estimated effective value around ${rentSummary.effectiveRentLabel}. Effective rent is an estimate of deal value, not always the monthly amount due.`
+                : specialLabel
+                    ? `${propertyName} shows listed rent around ${rentSummary.normalRentLabel}. The exact after-special value depends on the eligible home, lease term, and move-in date.`
+                    : `${propertyName} shows listed rent around ${rentSummary.normalRentLabel}. No active rent special is currently applied to this range.`,
         },
         {
             question: `What floor plans are listed for ${propertyName}?`,
@@ -2224,16 +2237,31 @@ export default function PublicPropertyListing() {
 
     const getSnapshotMetricValue = (label, fallback = "Confirm") =>
         renterValueToolkit.snapshotMetrics.find((metric) => metric.label === label)?.value || fallback;
+    const listedRentSnapshotValue = getSnapshotMetricValue("Normal rent", startingRentLabel);
+    const effectiveRentSnapshotValue = getSnapshotMetricValue(
+        "Effective value",
+        effectiveRentLabel || startingRentLabel
+    );
+    const hasDistinctEffectiveRent =
+        effectiveRentSnapshotValue !== listedRentSnapshotValue;
     const listingSummaryCards = [
         {
             label: "Listed rent",
-            value: getSnapshotMetricValue("Normal rent", startingRentLabel),
+            value: listedRentSnapshotValue,
             note: "Before specials and required add-ons",
         },
         {
-            label: "Effective value",
-            value: getSnapshotMetricValue("Effective value", effectiveRentLabel || startingRentLabel),
-            note: hasPropertySpecial ? "Estimated after special" : "No active special applied",
+            label: hasPropertySpecial && !hasDistinctEffectiveRent
+                ? "Special value"
+                : "Effective value",
+            value: hasPropertySpecial && !hasDistinctEffectiveRent
+                ? "Verify exact home"
+                : effectiveRentSnapshotValue,
+            note: hasPropertySpecial
+                ? hasDistinctEffectiveRent
+                    ? "Estimated after special"
+                    : "Offer varies by home and lease"
+                : "No active special applied",
         },
         {
             label: "Availability",
@@ -5576,9 +5604,14 @@ function getCompactPropertySeoSummary({
     const locationLabel = addressLabel || cityState;
     const hasSpecial =
         propertySpecialLabel && propertySpecialLabel !== "No active special listed";
+    const hasDistinctEffectiveRent =
+        rentSummary.effectiveRentLabel &&
+        rentSummary.effectiveRentLabel !== rentSummary.normalRentLabel;
 
     return [
-        `${propertyName} lists ${bedroomLabel} near ${locationLabel}. Renters can compare floor plans, photos, normal rent ${rentSummary.normalRentLabel}, and estimated effective rent ${rentSummary.effectiveRentLabel} before deciding whether to tour.`,
+        hasDistinctEffectiveRent
+            ? `${propertyName} lists ${bedroomLabel} near ${locationLabel}. Renters can compare floor plans, photos, normal rent ${rentSummary.normalRentLabel}, and estimated effective rent ${rentSummary.effectiveRentLabel} before deciding whether to tour.`
+            : `${propertyName} lists ${bedroomLabel} near ${locationLabel}. Renters can compare floor plans, photos, and listed rent around ${rentSummary.normalRentLabel} before deciding whether to tour.`,
         hasSpecial
             ? `The current listed special is ${propertySpecialLabel}. Confirm the offer, lease term, move-in date, fees, and exact unit availability before applying.`
             : `Use this page to compare available layouts, fees, and nearby location details. Ask the property to confirm current specials, lease terms, and exact unit availability before applying.`,
