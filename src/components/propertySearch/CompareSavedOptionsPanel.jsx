@@ -2,7 +2,10 @@ import { ArrowRight, BadgeCheck, ChevronDown, ChevronUp, DollarSign, FileText, R
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { getPropertyPrimaryImage } from "../../data/propertySearchData";
-import { formatAvailability as formatAvailabilityLabel } from "../../utils/displayFormatters";
+import {
+  formatAvailability as formatAvailabilityLabel,
+  sanitizeRentValue,
+} from "../../utils/displayFormatters";
 
 const COMPARE_TABS = [
   {
@@ -915,10 +918,10 @@ function shouldFormatCompareRentLabel(label) {
 }
 
 function formatCompareRentValue(value) {
-  if (value === null || value === undefined || value === "") return "Contact";
+  const sanitizedValue = sanitizeRentValue(value, "");
+  if (!sanitizedValue) return "Contact";
 
-  const textValue = String(value).trim();
-  if (!textValue) return "Contact";
+  const textValue = String(sanitizedValue).trim();
   if (textValue.includes("$")) return textValue;
   if (/contact|verify|varies|call|ask/i.test(textValue)) return textValue;
 

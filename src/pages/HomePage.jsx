@@ -1031,19 +1031,32 @@ function parseCurrencyValues(value) {
 }
 
 function formatCurrency(value) {
-    return `$${Math.round(value).toLocaleString()}`;
+    const numberValue = Number(value);
+    if (!Number.isFinite(numberValue) || numberValue <= 0) return "";
+
+    return `$${Math.round(numberValue).toLocaleString()}`;
 }
 
 function formatRentRange(minRent, maxRent) {
-    if (!minRent && !maxRent) {
+    const validMinRent = Number.isFinite(Number(minRent)) && Number(minRent) > 0
+        ? Number(minRent)
+        : 0;
+    const validMaxRent = Number.isFinite(Number(maxRent)) && Number(maxRent) > 0
+        ? Number(maxRent)
+        : 0;
+
+    if (!validMinRent && !validMaxRent) {
         return "Contact for pricing";
     }
 
-    if (minRent === maxRent) {
-        return `${formatCurrency(minRent)}+`;
+    const lowRent = validMinRent || validMaxRent;
+    const highRent = validMaxRent || validMinRent;
+
+    if (lowRent === highRent) {
+        return `${formatCurrency(lowRent)}+`;
     }
 
-    return `${formatCurrency(minRent)} - ${formatCurrency(maxRent)}`;
+    return `${formatCurrency(Math.min(lowRent, highRent))} - ${formatCurrency(Math.max(lowRent, highRent))}`;
 }
 
 function normalizeRentSortValue(value) {

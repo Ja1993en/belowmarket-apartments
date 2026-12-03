@@ -29,7 +29,10 @@ import { saveLocalLead } from "../data/leadStorage";
 import { saveLeadEventInBackground } from "../data/supabaseLeadEvents";
 import { saveSupabaseLead } from "../data/supabaseLeadStorage";
 import { isLocalFallbackEnabled } from "../data/supabaseClient";
-import { formatAvailability as formatAvailabilityLabel } from "../utils/displayFormatters";
+import {
+    formatAvailability as formatAvailabilityLabel,
+    sanitizeRentValue,
+} from "../utils/displayFormatters";
 import {
     calculateEstimatedRentAfterSpecial,
     getRentConcessionDetails,
@@ -5248,9 +5251,10 @@ function getFloorPlanAvailabilityBadgeLabel({
 }
 
 function formatFloorPlanMetricValue(value) {
-    if (value === null || value === undefined || value === "") return value;
+    const sanitizedValue = sanitizeRentValue(value, "");
+    if (!sanitizedValue) return "";
 
-    const textValue = String(value).trim();
+    const textValue = String(sanitizedValue).trim();
     if (!textValue) return textValue;
     if (/[$%]/.test(textValue) || /contact|verify|call|ask/i.test(textValue)) {
         return textValue;
@@ -5584,11 +5588,16 @@ function getPropertyCompareDealScore(property, priceSummary) {
 }
 
 function formatCurrency(value) {
-    return `$${Math.round(value).toLocaleString()}`;
+    const numberValue = Number(value);
+    if (!Number.isFinite(numberValue) || numberValue <= 0) return "";
+
+    return `$${Math.round(numberValue).toLocaleString()}`;
 }
 
 function formatRentRange(values, fallback = "Contact for pricing") {
-    const cleanValues = values.filter((value) => Number(value) > 0);
+    const cleanValues = values
+        .map(Number)
+        .filter((value) => Number.isFinite(value) && value > 0);
 
     if (cleanValues.length === 0) return fallback;
 

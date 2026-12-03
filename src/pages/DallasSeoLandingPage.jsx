@@ -1732,14 +1732,28 @@ function parseSeoFirstCurrency(value) {
 }
 
 function formatSeoCurrency(value) {
-  return `$${Math.round(value).toLocaleString()}`;
+  const numberValue = Number(value);
+  if (!Number.isFinite(numberValue) || numberValue <= 0) return "";
+
+  return `$${Math.round(numberValue).toLocaleString()}`;
 }
 
 function formatSeoRentRange(minRent, maxRent) {
-  if (!minRent && !maxRent) return "Contact for pricing";
-  if (minRent === maxRent) return `${formatSeoCurrency(minRent)}+`;
+  const validMinRent = Number.isFinite(Number(minRent)) && Number(minRent) > 0
+    ? Number(minRent)
+    : 0;
+  const validMaxRent = Number.isFinite(Number(maxRent)) && Number(maxRent) > 0
+    ? Number(maxRent)
+    : 0;
 
-  return `${formatSeoCurrency(minRent)} - ${formatSeoCurrency(maxRent)}`;
+  if (!validMinRent && !validMaxRent) return "Contact for pricing";
+
+  const lowRent = validMinRent || validMaxRent;
+  const highRent = validMaxRent || validMinRent;
+
+  if (lowRent === highRent) return `${formatSeoCurrency(lowRent)}+`;
+
+  return `${formatSeoCurrency(Math.min(lowRent, highRent))} - ${formatSeoCurrency(Math.max(lowRent, highRent))}`;
 }
 
 function getSeoBedsLabel(property, floorPlans = null) {

@@ -1,23 +1,53 @@
-export function parseCurrency(value) {
-  const parsedValue = Number(String(value || "").replace(/[^0-9.]/g, ""));
+const INVALID_CURRENCY_VALUE_PATTERN = /(?:nan|[-+]?infinity)|\u221e/i;
 
-  return Number.isFinite(parsedValue) ? parsedValue : 0;
+export function parseCurrency(value) {
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  }
+
+  const textValue = String(value ?? "").trim();
+  if (!textValue || INVALID_CURRENCY_VALUE_PATTERN.test(textValue)) return 0;
+
+  const match = textValue.replace(/,/g, "").match(/\d+(?:\.\d+)?/);
+  const parsedValue = Number(match?.[0] || 0);
+
+  return Number.isFinite(parsedValue) && parsedValue > 0 ? parsedValue : 0;
 }
 
-export function formatCurrency(value) {
-  const numberValue =
-    typeof value === "number" ? value : parseCurrency(value);
+export function parseCurrencyValues(value) {
+  const textValue = String(value ?? "").trim();
+  if (!textValue || INVALID_CURRENCY_VALUE_PATTERN.test(textValue)) return [];
 
-  if (!numberValue) return "";
+  return (textValue.replace(/,/g, "").match(/\d+(?:\.\d+)?/g) || [])
+    .map(Number)
+    .filter((parsedValue) => Number.isFinite(parsedValue) && parsedValue > 0);
+}
+
+export function sanitizeRentValue(value, fallback = "") {
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value > 0 ? value : fallback;
+  }
+
+  const textValue = String(value ?? "").trim();
+  if (!textValue || INVALID_CURRENCY_VALUE_PATTERN.test(textValue)) return fallback;
+  if (/contact|verify|call|ask|varies|not listed/i.test(textValue)) return textValue;
+
+  return parseCurrencyValues(textValue).length > 0 ? textValue : fallback;
+}
+
+export function formatCurrency(value, fallback = "") {
+  const numberValue = parseCurrency(value);
+
+  if (!numberValue) return fallback;
 
   return `$${Math.round(numberValue).toLocaleString()}`;
 }
 
 export function formatRent(value, fallback = "Contact") {
-  if (value === null || value === undefined || value === "") return fallback;
+  const sanitizedValue = sanitizeRentValue(value, "");
+  if (!sanitizedValue) return fallback;
 
-  const textValue = String(value).trim();
-  if (!textValue) return fallback;
+  const textValue = String(sanitizedValue).trim();
 
   if (/[$%]|contact|verify|call|ask/i.test(textValue)) {
     return textValue;
@@ -34,7 +64,7 @@ export function formatSavings(value, fallback = "Verify") {
   if (value === null || value === undefined || value === "") return fallback;
 
   const textValue = String(value).trim();
-  if (!textValue) return fallback;
+  if (!textValue || INVALID_CURRENCY_VALUE_PATTERN.test(textValue)) return fallback;
 
   if (/[$%]|\/\s*mo|monthly|verify|none/i.test(textValue)) {
     return textValue;

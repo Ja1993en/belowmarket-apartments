@@ -1,5 +1,6 @@
 import { supabase } from "./supabaseClient";
 import { optimizePropertyImageUrl } from "./propertySearchData";
+import { sanitizeRentValue } from "../utils/displayFormatters";
 
 const PROPERTY_PHOTOS_BUCKET = "property-photos";
 const DEFAULT_PROPERTY_IMAGE =
@@ -290,7 +291,7 @@ async function preparePropertyForSupabase(
     getStoredImageUrl(propertyDraft.image) ||
     DEFAULT_PROPERTY_IMAGE;
 
-  return {
+  return sanitizePropertyRentData({
     id: String(propertyId),
     name: propertyDraft.name,
     area: propertyDraft.area,
@@ -346,7 +347,7 @@ async function preparePropertyForSupabase(
     schoolNote: propertyDraft.schoolNote,
     schools: propertyDraft.schools || [],
     updated: "Just now",
-  };
+  });
 }
 
 function toSupabasePropertyRow(property) {
@@ -366,7 +367,7 @@ function toSupabasePropertyRow(property) {
 function mapSupabaseProperty(row) {
   const data = row.data || {};
 
-  return {
+  return sanitizePropertyRentData({
     ...data,
     id: row.id,
     name: data.name || row.name || "",
@@ -376,11 +377,11 @@ function mapSupabaseProperty(row) {
     zipcode: data.zipcode || row.zipcode || "",
     managementCompanyId: data.managementCompanyId || row.management_company_id || "",
     updatedAt: data.updatedAt || row.updated_at || "",
-  };
+  });
 }
 
 function mapSupabasePropertySummary(row) {
-  return {
+  return sanitizePropertyRentData({
     id: row.id,
     name: row.name || "",
     status: row.status || "Draft",
@@ -413,6 +414,42 @@ function mapSupabasePropertySummary(row) {
     coordinates: Array.isArray(row.coordinates) ? row.coordinates : null,
     mapAccuracy: row.mapAccuracy || "",
     floorPlans: Array.isArray(row.floorPlans) ? row.floorPlans : [],
+  });
+}
+
+function sanitizePropertyRentData(property) {
+  const sanitizeFloorPlan = (floorPlan) => {
+    if (!floorPlan || typeof floorPlan !== "object") return floorPlan;
+
+    return {
+      ...floorPlan,
+      rent: sanitizeRentValue(floorPlan.rent),
+      startingRent: sanitizeRentValue(floorPlan.startingRent),
+      totalMonthlyRent: sanitizeRentValue(floorPlan.totalMonthlyRent),
+      effectiveRent: sanitizeRentValue(floorPlan.effectiveRent),
+      marketRent: sanitizeRentValue(floorPlan.marketRent),
+      availableUnits: Array.isArray(floorPlan.availableUnits)
+        ? floorPlan.availableUnits.map((unit) => ({
+          ...unit,
+          rent: sanitizeRentValue(unit?.rent),
+          startingRent: sanitizeRentValue(unit?.startingRent),
+          totalMonthlyRent: sanitizeRentValue(unit?.totalMonthlyRent),
+          effectiveRent: sanitizeRentValue(unit?.effectiveRent),
+        }))
+        : floorPlan.availableUnits,
+    };
+  };
+
+  return {
+    ...property,
+    rent: sanitizeRentValue(property?.rent),
+    startingRent: sanitizeRentValue(property?.startingRent),
+    totalMonthlyRent: sanitizeRentValue(property?.totalMonthlyRent),
+    effectiveRent: sanitizeRentValue(property?.effectiveRent),
+    marketRent: sanitizeRentValue(property?.marketRent),
+    floorPlans: Array.isArray(property?.floorPlans)
+      ? property.floorPlans.map(sanitizeFloorPlan)
+      : [],
   };
 }
 

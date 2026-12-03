@@ -37,6 +37,7 @@ import {
   createMapboxMap,
   handleMapboxInitializationError,
 } from "../utils/mapboxRuntime";
+import { formatRent, sanitizeRentValue } from "../utils/displayFormatters";
 
 import {
   getAnyLeadByToken,
@@ -1112,8 +1113,8 @@ function getRecommendationPricing(property, recommendedFloorPlans) {
     );
 
     return {
-      effective: property.effectiveRent || "Contact",
-      listed: property.rent || property.startingRent || "Contact",
+      effective: sanitizeRentValue(property.effectiveRent, "Contact"),
+      listed: sanitizeRentValue(property.rent || property.startingRent, "Contact"),
       savings: property.savings || "Confirm special",
       hasRentDiscount,
     };
@@ -1397,7 +1398,10 @@ function RecommendedPropertyCard({
                           {formatFloorPlanMeta(floorPlanItem)}
                         </p>
                         <p className="mt-0.5 truncate text-xs font-black text-[#8a5b0a]">
-                          {floorPlanItem.effectiveRent || floorPlanItem.rent || "Contact for pricing"}
+                          {formatRent(
+                            floorPlanItem.effectiveRent || floorPlanItem.rent,
+                            "Contact for pricing"
+                          )}
                         </p>
                       </div>
                     </div>

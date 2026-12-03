@@ -1,3 +1,5 @@
+import { sanitizeRentValue } from "../utils/displayFormatters";
+
 const SAVED_PROPERTIES_KEY = "bmaSavedPropertyIds";
 const COMPARE_PROPERTIES_KEY = "bmaComparePropertyIds";
 const COMPARE_FLOOR_PLANS_KEY = "bmaCompareFloorPlanItems";
@@ -165,8 +167,8 @@ function normalizeFloorPlanCompareItem(item) {
     beds: item.beds || "",
     baths: item.baths || "",
     sqft: item.sqft || "",
-    rent: item.rent || "",
-    effectiveRent: item.effectiveRent || "",
+    rent: sanitizeRentValue(item.rent),
+    effectiveRent: sanitizeRentValue(item.effectiveRent),
     special: item.special || "",
     available: item.available || "",
     image: item.image || "",

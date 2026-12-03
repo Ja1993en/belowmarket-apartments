@@ -36,6 +36,7 @@ import {
   getLocationInterpretation,
   matchPropertyToLocation,
 } from "../utils/locationMatching";
+import { formatRent } from "../utils/displayFormatters";
 
 
 export default function SendPropertiesPage() {
@@ -1159,7 +1160,10 @@ export default function SendPropertiesPage() {
                                         {formatFloorPlanMeta(floorPlanItem)}
                                       </span>
                                       <span className="mt-1 block text-xs font-black text-[#8a5b0a]">
-                                        {floorPlanItem.effectiveRent || floorPlanItem.rent || "Contact for pricing"}
+                                        {formatRent(
+                                          floorPlanItem.effectiveRent || floorPlanItem.rent,
+                                          "Contact for pricing"
+                                        )}
                                       </span>
                                     </span>
                                   </div>
