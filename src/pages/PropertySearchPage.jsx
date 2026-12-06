@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Building2, ChevronLeft, ChevronRight, MapPin, MessageSquare, Navigation, Scale, Search, Trash2, X } from "lucide-react";
+import { Building2, Check, ChevronLeft, ChevronRight, MapPin, MessageSquare, Navigation, Scale, Search, Trash2, X } from "lucide-react";
 import CompareSavedOptionsPanel from "../components/propertySearch/CompareSavedOptionsPanel";
 import { getPublicPropertySummaries } from "../data/propertyStorage";
 import { saveLocalLead } from "../data/leadStorage";
@@ -185,7 +185,7 @@ export default function PropertySearchPage() {
   const [customPriceMin, setCustomPriceMin] = useState("");
   const [customPriceMax, setCustomPriceMax] = useState("");
   const [selectedBedroomFilter, setSelectedBedroomFilter] = useState("");
-  const [selectedSpecialWeeks, setSelectedSpecialWeeks] = useState("");
+  const [selectedSpecialWeeks, setSelectedSpecialWeeks] = useState([]);
   const [isPriceFilterOpen, setIsPriceFilterOpen] = useState(false);
   const [isBedsFilterOpen, setIsBedsFilterOpen] = useState(false);
   const [isSpecialFilterOpen, setIsSpecialFilterOpen] = useState(false);
@@ -222,10 +222,12 @@ export default function PropertySearchPage() {
     [locationSearchContext, properties, searchFromUrl]
   );
   const specialMatchedProperties = useMemo(() => {
-    if (!selectedSpecialWeeks) return searchMatchedProperties;
+    if (selectedSpecialWeeks.length === 0) return searchMatchedProperties;
 
     return searchMatchedProperties.filter((property) =>
-      propertyHasWeeksFreeSpecial(property, Number(selectedSpecialWeeks))
+      selectedSpecialWeeks.some((weeks) =>
+        propertyHasWeeksFreeSpecial(property, Number(weeks))
+      )
     );
   }, [searchMatchedProperties, selectedSpecialWeeks]);
   const selectedPriceFilter = useMemo(
@@ -285,9 +287,12 @@ export default function PropertySearchPage() {
       filteredPropertyIds.has(property.id)
     );
   }, [filteredProperties, mappableSearchProperties]);
-  const selectedSpecialLabel = selectedSpecialWeeks
-    ? `${selectedSpecialWeeks} weeks free`
-    : "";
+  const selectedSpecialLabel =
+    selectedSpecialWeeks.length === 1
+      ? `${selectedSpecialWeeks[0]} weeks free`
+      : selectedSpecialWeeks.length > 1
+        ? `${selectedSpecialWeeks.length} specials`
+        : "";
   const selectedPriceLabel = selectedPriceFilter?.label || "";
   const selectedBedroomLabel = getSelectedBedroomLabel(selectedBedroomFilter);
   const suggestions = useMemo(
@@ -977,61 +982,91 @@ export default function PropertySearchPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      if (selectedSpecialWeeks) {
-                        setSelectedSpecialWeeks("");
-                        setIsSpecialFilterOpen(false);
-                        setSelectedArea(null);
-                        return;
-                      }
-
                       setIsSpecialFilterOpen((currentValue) => !currentValue);
                       setIsPriceFilterOpen(false);
                       setIsBedsFilterOpen(false);
                     }}
                     className={`h-7 shrink-0 rounded-md border px-2 text-[10px] font-black sm:h-8 sm:px-2.5 sm:text-xs ${
-                      selectedSpecialWeeks
+                      selectedSpecialWeeks.length > 0
                         ? "border-[#f2b84b] bg-[#fff8e6] text-[#8a5b0a] hover:bg-[#fff0c7]"
                         : "border-[#d7e6df] bg-white text-[#102426] hover:bg-[#f5f8f1]"
                     }`}
-                    title={selectedSpecialWeeks ? "Remove special filter" : "Open specials filter"}
+                    aria-expanded={isSpecialFilterOpen}
+                    title={
+                      selectedSpecialWeeks.length > 0
+                        ? "Edit special filters"
+                        : "Open specials filter"
+                    }
                   >
-                    {selectedSpecialLabel || "Specials"} {selectedSpecialWeeks ? "x" : ""}
+                    {selectedSpecialLabel || "Specials"}
                   </button>
 
                   {isSpecialFilterOpen && (
-                    <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-56 overflow-hidden rounded-lg border border-[#d7e6df] bg-white shadow-2xl">
+                    <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-64 overflow-hidden rounded-lg border border-[#d7e6df] bg-white shadow-2xl">
+                      <div className="border-b border-[#edf4ef] px-4 py-3">
+                        <p className="text-xs font-black uppercase text-[#526260]">
+                          Select specials
+                        </p>
+                        <p className="mt-1 text-[11px] font-semibold leading-4 text-[#526260]">
+                          Choose one or more offers. Results can match any selected offer.
+                        </p>
+                      </div>
                       {SPECIAL_FILTER_OPTIONS.map((option) => (
                         <button
                           key={option.weeks}
                           type="button"
                           onClick={() => {
-                            setSelectedSpecialWeeks(String(option.weeks));
-                            setIsSpecialFilterOpen(false);
+                            const optionValue = String(option.weeks);
+                            setSelectedSpecialWeeks((currentValues) =>
+                              currentValues.includes(optionValue)
+                                ? currentValues.filter((value) => value !== optionValue)
+                                : [...currentValues, optionValue].sort(
+                                    (firstValue, secondValue) =>
+                                      Number(firstValue) - Number(secondValue)
+                                  )
+                            );
                             setSelectedArea(null);
                           }}
+                          aria-pressed={selectedSpecialWeeks.includes(String(option.weeks))}
                           className={`flex w-full items-center justify-between px-4 py-3 text-left text-sm font-black hover:bg-[#f5f8f1] ${
-                            selectedSpecialWeeks === String(option.weeks)
+                            selectedSpecialWeeks.includes(String(option.weeks))
                               ? "bg-[#fff8e6] text-[#8a5b0a]"
                               : "text-[#102426]"
                           }`}
                         >
-                          {option.label}
-                          {selectedSpecialWeeks === String(option.weeks) && (
-                            <span className="text-xs uppercase text-[#1f6f63]">Active</span>
-                          )}
+                          <span>{option.label}</span>
+                          <span
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border text-xs ${
+                              selectedSpecialWeeks.includes(String(option.weeks))
+                                ? "border-[#d49a24] bg-[#f2b84b] text-[#102426]"
+                                : "border-[#b8d9d0] bg-white text-transparent"
+                            }`}
+                            aria-hidden="true"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </span>
                         </button>
                       ))}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedSpecialWeeks("");
-                          setIsSpecialFilterOpen(false);
-                          setSelectedArea(null);
-                        }}
-                        className="w-full border-t border-[#edf4ef] px-4 py-3 text-left text-sm font-black text-[#e4572e] hover:bg-[#fff0ea]"
-                      >
-                        Clear special filter
-                      </button>
+                      <div className="grid grid-cols-2 border-t border-[#edf4ef] p-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedSpecialWeeks([]);
+                            setSelectedArea(null);
+                          }}
+                          disabled={selectedSpecialWeeks.length === 0}
+                          className="rounded-lg px-3 py-2 text-left text-xs font-black text-[#c9341c] hover:bg-[#fff0ea] disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          Clear all
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsSpecialFilterOpen(false)}
+                          className="rounded-lg bg-[#173f3f] px-3 py-2 text-xs font-black !text-white hover:bg-[#102426] hover:!text-white"
+                        >
+                          Done
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
